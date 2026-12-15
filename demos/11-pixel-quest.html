@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>11 · 8-bit 复古像素冒险 — Cola Motion Styles</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #101322; color: #F8F9FA;
+  font-family: 'NotoSansSC', -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.stage-wrap {
+  position: relative; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center; padding: 14px 14px 66px;
+}
+canvas {
+  max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9;
+  border-radius: 10px; box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+  background: #1B1F3B; cursor: pointer;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.sound-overlay {
+  position: absolute; inset: 0; bottom: 56px; display: flex; align-items: center; justify-content: center;
+  background: rgba(16, 19, 34, 0.42); backdrop-filter: blur(2px); cursor: pointer;
+  transition: opacity 0.25s ease;
+}
+.sound-overlay.hidden { opacity: 0; pointer-events: none; }
+.play-pill {
+  padding: 14px 26px; border-radius: 8px; border: 3px solid #F5B700;
+  background: #1B1F3B; color: #F5B700; font-weight: 900; font-size: 16px;
+  font-family: 'JetBrainsMono', 'NotoSansSC', monospace;
+  box-shadow: 0 6px 0 #000, 0 18px 36px rgba(0,0,0,0.5);
+}
+.hud {
+  position: fixed; left: 16px; right: 16px; bottom: 12px; height: 44px;
+  background: rgba(16, 19, 34, 0.94); border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 12px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+}
+.hud button {
+  background: #232946; color: #F8F9FA; border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+  cursor: pointer; font-family: inherit; white-space: nowrap;
+}
+.hud button:hover { background: #333C64; }
+.hud button.primary { background: #F5B700; border-color: #F5B700; color: #101322; }
+.hud input[type=range] { flex: 1; accent-color: #F5B700; cursor: pointer; }
+.hud .time { font-family: 'JetBrainsMono', monospace; font-size: 12px; color: #94A3B8; min-width: 74px; text-align: right; }
+.hud .tag { font-size: 12px; font-weight: 700; color: #F5B700; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="stage-wrap">
+  <!-- Crisp 1280x720 output canvas drawing a 320x180 pixel buffer at exact 4x integer scale -->
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="overlay" class="sound-overlay">
+    <div class="play-pill">▶ PRESS START（11 · 8-bit 像素冒险）</div>
+  </div>
+</div>
+<div class="hud">
+  <span class="tag">#11 像素8bit</span>
+  <button id="btnPlay" class="primary">▶ 播放</button>
+  <button id="btnReplay">↻ 重播</button>
+  <input id="scrub" type="range" min="0" max="8" step="0.01" value="0" />
+  <span id="timeLabel" class="time">0.00 / 8.00s</span>
+  <button id="btnMute">🔊 有声</button>
+  <button id="btnExport">🎥 导出 WebM</button>
+</div>
+
+<script>
+(() => {
+  const PW = 320, PH = 180, SCALE = 4;
+  const W = PW * SCALE, H = PH * SCALE, DURATION = 8.0;
+  window.DURATION = DURATION;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  const buf = document.createElement('canvas');
+  buf.width = PW; buf.height = PH;
+  const p = buf.getContext('2d');
+  p.imageSmoothingEnabled = false;
+
+  const overlay = document.getElementById('overlay');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReplay = document.getElementById('btnReplay');
+  const btnMute = document.getElementById('btnMute');
+  const btnExport = document.getElementById('btnExport');
+  const scrub = document.getElementById('scrub');
+  const timeLabel = document.getElementById('timeLabel');
+
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const inv = (t, a, b) => clamp((t - a) / (b - a));
+
+  // --- Authentic 8-Bit NES Chiptune Web Audio ---
+  let audioCtx = null, masterGain = null, recordDest = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.72;
+      recordDest = audioCtx.createMediaStreamDestination();
+      masterGain.connect(audioCtx.destination);
+      masterGain.connect(recordDest);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playSquare(freq, dur, vol = 0.14, delay = 0) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.setValueAtTime(vol, now + dur * 0.75);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + dur + 0.01);
+  }
+
+  function playTri(freq, dur, vol = 0.18, delay = 0) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime + delay;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + dur + 0.01);
+  }
+
+  function playJump8Bit() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(680, now + 0.14);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.18);
+  }
+
+  function playCoin8Bit() {
+    playSquare(987.77, 0.07, 0.22, 0);     // B5
+    playSquare(1318.51, 0.24, 0.22, 0.07); // E6
+  }
+
+  function playBlockBump() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.09);
+    g.gain.setValueAtTime(0.35, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.11);
+  }
+
+  function playLevelUp8Bit() {
+    const seq = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.51];
+    const durs = [0.08, 0.08, 0.08, 0.14, 0.08, 0.08, 0.36];
+    let acc = 0;
+    seq.forEach((f, i) => {
+      playSquare(f, durs[i], 0.20, acc);
+      playTri(f * 0.5, durs[i], 0.18, acc);
+      acc += durs[i] + 0.01;
+    });
+  }
+
+  // Build upbeat 8-bit chiptune pulse cues + action SFX
+  const audioCues = [];
+  const melody = [
+    523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 587.33,
+    523.25, 659.25, 783.99, 1046.5, 987.77, 783.99, 659.25, 523.25,
+    587.33, 659.25, 783.99, 880.00, 783.99, 659.25, 587.33, 659.25,
+  ];
+  const bass = [130.81, 196.00, 146.83, 196.00, 164.81, 220.00, 174.61, 196.00];
+  for (let step = 0; step < 24; step++) {
+    const tCue = 0.08 + step * 0.22;
+    if (tCue < 5.25) {
+      const mFreq = melody[step % melody.length];
+      const bFreq = bass[Math.floor(step / 2) % bass.length];
+      audioCues.push({ t: tCue, fn: () => { playSquare(mFreq, 0.15, 0.10); if (step % 2 === 0) playTri(bFreq, 0.28, 0.14); } });
+    }
+  }
+  // Action SFX cues
+  audioCues.push(
+    { t: 1.42, fn: () => playJump8Bit() },
+    { t: 1.80, fn: () => playCoin8Bit() },
+    { t: 3.18, fn: () => playJump8Bit() },
+    { t: 3.55, fn: () => { playBlockBump(); playCoin8Bit(); } },
+    { t: 3.82, fn: () => playCoin8Bit() },
+    { t: 4.10, fn: () => playCoin8Bit() },
+    { t: 5.45, fn: () => playLevelUp8Bit() },
+  );
+  audioCues.sort((a, b) => a.t - b.t);
+  let fired = new Set();
+
+  // --- Pixel Sprite Matrices ---
+  const PAL = {
+    '.': null,
+    'K': '#101322', // outline
+    'R': '#E63946', // cap/shirt red
+    'O': '#F1752D', // orange accent
+    'S': '#FFD6A5', // skin
+    'W': '#F8F9FA', // white
+    'B': '#2563EB', // overalls blue
+    'Y': '#F5B700', // gold
+    'L': '#FFE66D', // bright gold
+    'G': '#2EC4B6', // slime teal
+    'D': '#168AAD', // dark teal
+  };
+
+  const HERO_RUN_1 = [
+    '...RRRRR....',
+    '..RRRRRRRR..',
+    '..KKSSKSS...',
+    '..KSSSKSSK..',
+    '..KKSSSSKK..',
+    '...RRRRRR...',
+    '..RRBBBBBR..',
+    '..SSBBBBSS..',
+    '...BBBBBB...',
+    '...BB..BB...',
+    '..KKK..KKK..',
+    '............',
+  ];
+  const HERO_RUN_2 = [
+    '...RRRRR....',
+    '..RRRRRRRR..',
+    '..KKSSKSS...',
+    '..KSSSKSSK..',
+    '..KKSSSSKK..',
+    '...RRRRRR...',
+    '..SSBBBBBR..',
+    '...BBBBBB...',
+    '..BB....BB..',
+    '.KKK....KKK.',
+    '............',
+    '............',
+  ];
+  const HERO_JUMP = [
+    '...RRRRR..SS',
+    '..RRRRRRRRR.',
+    '..KKSSKSS...',
+    '..KSSSKSSK..',
+    '..KKSSSSKK..',
+    '..RRRRRRR...',
+    '.SSBBBBBB...',
+    '...BBBBBB...',
+    '..BB...BB...',
+    '..KK....KK..',
+    '............',
+    '............',
+  ];
+  const SLIME_SPRITE = [
+    '....KKKK....',
+    '..KKGGGGKK..',
+    '.KGGWGGWGGK.',
+    '.KGGKGGKGGK.',
+    'KGGGGGGGGGGK',
+    'KGGDDDDDDGGK',
+    '.KKKKKKKKKK.',
+  ];
+  const COIN_SPRITE = [
+    '..KKKK..',
+    '.KYYYYK.',
+    'KYLWWLYK',
+    'KYLWWLYK',
+    'KYLWWLYK',
+    'KYLWWLYK',
+    '.KYYYYK.',
+    '..KKKK..',
+  ];
+
+  function drawSprite(grid, x, y, pxSize = 2) {
+    const ox = Math.round(x), oy = Math.round(y);
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r];
+      for (let c = 0; c < row.length; c++) {
+        const col = PAL[row[c]];
+        if (!col) continue;
+        p.fillStyle = col;
+        p.fillRect(ox + c * pxSize, oy + r * pxSize, pxSize, pxSize);
+      }
+    }
+  }
+
+  function drawPixelBlock(x, y, used) {
+    const bx = Math.round(x), by = Math.round(y);
+    p.fillStyle = '#101322';
+    p.fillRect(bx, by, 18, 18);
+    p.fillStyle = used ? '#64748B' : '#F5B700';
+    p.fillRect(bx + 1, by + 1, 16, 16);
+    p.fillStyle = used ? '#94A3B8' : '#FFE66D';
+    p.fillRect(bx + 2, by + 2, 14, 2);
+    p.fillRect(bx + 2, by + 2, 2, 14);
+    p.fillStyle = used ? '#475569' : '#D97706';
+    p.fillRect(bx + 2, by + 15, 14, 2);
+    p.fillRect(bx + 15, by + 2, 2, 14);
+    if (!used) {
+      // Pixel '?'
+      p.fillStyle = '#101322';
+      p.fillRect(bx + 6, by + 4, 6, 2);
+      p.fillRect(bx + 10, by + 6, 2, 3);
+      p.fillRect(bx + 8, by + 9, 3, 2);
+      p.fillRect(bx + 8, by + 12, 2, 2);
+    }
+  }
+
+  function drawCloud(x, y) {
+    const cx = Math.round(x), cy = Math.round(y);
+    p.fillStyle = '#E2E8F0';
+    p.fillRect(cx + 6, cy, 14, 6);
+    p.fillRect(cx + 2, cy + 4, 24, 6);
+    p.fillRect(cx, cy + 8, 30, 5);
+    p.fillStyle = '#FFFFFF';
+    p.fillRect(cx + 6, cy + 1, 12, 4);
+    p.fillRect(cx + 3, cy + 5, 22, 4);
+  }
+
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION);
+    // Sky gradient in retro horizontal bands
+    const bands = ['#1B1F3B', '#23315E', '#2D4B8E', '#3D6CB9', '#5792D8'];
+    bands.forEach((col, i) => {
+      p.fillStyle = col;
+      p.fillRect(0, i * 28, PW, 29);
+    });
+
+    // Twinkling pixel stars in upper sky
+    for (let i = 0; i < 14; i++) {
+      const sx = (i * 47 + 19) % PW;
+      const sy = (i * 19 + 7) % 44;
+      p.fillStyle = (Math.floor(t * 5 + i) % 3 === 0) ? '#FFE66D' : '#CBD5E1';
+      p.fillRect(sx, sy, 2, 2);
+    }
+
+    // World scroll stops once level-up celebration hits
+    const runTime = Math.min(t, 5.4);
+    const scroll = runTime * 72;
+
+    // Parallax clouds
+    for (let i = 0; i < 4; i++) {
+      const cx = ((i * 95 + 30 - scroll * 0.22) % (PW + 40) + (PW + 40)) % (PW + 40) - 30;
+      drawCloud(cx, 24 + (i % 2) * 18);
+    }
+
+    // Parallax pixel hills
+    for (let i = -1; i < 5; i++) {
+      const hx = Math.floor(i * 96 - (scroll * 0.45) % 96);
+      p.fillStyle = '#1D5B56';
+      p.fillRect(hx + 16, 114, 64, 30);
+      p.fillRect(hx + 28, 102, 40, 14);
+      p.fillStyle = '#2EC4B6';
+      p.fillRect(hx + 20, 116, 56, 26);
+      p.fillRect(hx + 32, 104, 32, 14);
+    }
+
+    // Ground brick tiles (y = 142..180)
+    const tileOff = Math.floor(scroll) % 16;
+    p.fillStyle = '#2A9D8F';
+    p.fillRect(0, 140, PW, 4);
+    p.fillStyle = '#101322';
+    p.fillRect(0, 144, PW, 2);
+    for (let x = -tileOff; x < PW + 16; x += 16) {
+      for (let row = 0; row < 2; row++) {
+        const y = 146 + row * 16;
+        p.fillStyle = '#9C4A2D';
+        p.fillRect(x, y, 16, 16);
+        p.fillStyle = '#C96A42';
+        p.fillRect(x + 1, y + 1, 13, 2);
+        p.fillStyle = '#101322';
+        p.fillRect(x, y + 15, 16, 1);
+        p.fillRect(x + 15, y, 1, 16);
+      }
+    }
+
+    // --- Hero Position & Jumps ---
+    const heroX = t < 5.4 ? 76 : lerp(76, 144, inv(t, 5.4, 5.9));
+    let heroY = 116;
+    let isJump = false;
+    // Jump 1 over slime (1.42 -> 2.10)
+    if (t >= 1.42 && t <= 2.12) {
+      const jp = inv(t, 1.42, 2.12);
+      heroY = 116 - 4 * jp * (1 - jp) * 46;
+      isJump = true;
+    }
+    // Jump 2 hit [?] block (3.18 -> 3.92)
+    if (t >= 3.18 && t <= 3.92) {
+      const jp = inv(t, 3.18, 3.92);
+      heroY = 116 - 4 * jp * (1 - jp) * 42;
+      isJump = true;
+    }
+    // Victory hop on LEVEL UP
+    if (t >= 5.5 && t <= 6.2) {
+      const jp = inv(t, 5.5, 6.2);
+      heroY = 116 - 4 * jp * (1 - jp) * 26;
+      isJump = true;
+    }
+
+    // Slime enemy scrolling past during Jump 1
+    const slimeX = 212 - scroll + 80;
+    if (slimeX > -30 && slimeX < PW + 30) {
+      const bounce = Math.floor(Math.abs(Math.sin(t * 7)) * 3);
+      drawSprite(SLIME_SPRITE, slimeX, 126 - bounce, 2);
+    }
+
+    // Floating coin above Jump 1
+    const coin1Collected = t >= 1.80;
+    const coin1X = 212 - scroll + 86;
+    if (!coin1Collected && coin1X > -20 && coin1X < PW + 20) {
+      drawSprite(COIN_SPRITE, coin1X, 74 + Math.sin(t * 8) * 3, 2);
+    }
+
+    // Mystery [?] block hit at t=3.55
+    const blockWorldX = 335;
+    const blockX = blockWorldX - scroll;
+    const blockHit = t >= 3.55;
+    const blockBumpY = (t >= 3.55 && t < 3.82) ? -Math.sin(inv(t, 3.55, 3.82) * Math.PI) * 8 : 0;
+    if (blockX > -24 && blockX < PW + 24) {
+      drawPixelBlock(blockX, 74 + blockBumpY, blockHit);
+    }
+
+    // 3 Coins bursting out of [?] block!
+    if (t >= 3.55 && t < 4.95) {
+      [0, 0.25, 0.50].forEach((d, idx) => {
+        const ct = t - (3.55 + d);
+        if (ct > 0 && ct < 0.72) {
+          const cp = ct / 0.72;
+          const cx = blockX + 2 + (idx - 1) * 14 * cp;
+          const cy = 58 - 4 * cp * (1 - cp) * 34;
+          drawSprite(COIN_SPRITE, cx, cy, 2);
+        }
+      });
+    }
+
+    // Draw Pixel Hero
+    const heroSprite = isJump ? HERO_JUMP : (Math.floor(runTime * 10) % 2 === 0 ? HERO_RUN_1 : HERO_RUN_2);
+    drawSprite(heroSprite, heroX, heroY, 2);
+
+    // --- Retro Pixel Top HUD ---
+    p.fillStyle = 'rgba(16, 19, 34, 0.78)';
+    p.fillRect(6, 6, PW - 12, 20);
+    p.strokeStyle = '#F8F9FA'; p.lineWidth = 1;
+    p.strokeRect(6.5, 6.5, PW - 13, 19);
+
+    const coins = (t >= 1.80 ? 1 : 0) + (t >= 3.55 ? 1 : 0) + (t >= 3.82 ? 1 : 0) + (t >= 4.10 ? 1 : 0);
+    const xp = clamp(inv(t, 0.2, 5.35), 0, 1);
+
+    p.fillStyle = '#F8F9FA';
+    p.font = 'bold 8px monospace';
+    p.fillText('HERO LV.' + (t >= 5.45 ? '02' : '01'), 12, 18);
+
+    // XP Bar
+    p.fillStyle = '#1E293B';
+    p.fillRect(96, 11, 110, 9);
+    p.fillStyle = t >= 5.45 ? '#F5B700' : '#2EC4B6';
+    p.fillRect(97, 12, Math.floor(108 * xp), 7);
+    p.strokeStyle = '#F8F9FA';
+    p.strokeRect(96.5, 11.5, 109, 8);
+
+    p.fillStyle = '#F5B700';
+    p.fillText('COIN x0' + coins, 222, 18);
+
+    // --- Blit 320x180 pixel buffer cleanly onto 1280x720 ---
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(buf, 0, 0, W, H);
+
+    // Crisp Pixel Banner on LEVEL UP (t >= 5.45)
+    if (t >= 5.45) {
+      const lp = inv(t, 5.45, 5.85);
+      const scale = lp < 0.7 ? lerp(0.4, 1.08, lp / 0.7) : lerp(1.08, 1.0, (lp - 0.7) / 0.3);
+      ctx.save();
+      ctx.translate(W / 2, 236);
+      ctx.scale(scale, scale);
+      // Pixel double border card
+      ctx.fillStyle = '#101322';
+      ctx.fillRect(-316, -78, 632, 156);
+      ctx.fillStyle = '#F5B700';
+      ctx.fillRect(-308, -70, 616, 140);
+      ctx.fillStyle = '#1B1F3B';
+      ctx.fillRect(-300, -62, 600, 124);
+
+      ctx.font = '900 54px JetBrainsMono, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#101322';
+      ctx.fillText('LEVEL UP!', 5, -12);
+      ctx.fillStyle = (Math.floor(t * 8) % 2 === 0) ? '#FFE66D' : '#FFFFFF';
+      ctx.fillText('LEVEL UP!', 0, -16);
+
+      ctx.font = '900 26px NotoSansSC, sans-serif';
+      ctx.fillStyle = '#2EC4B6';
+      ctx.fillText('11 · 8-bit 复古像素冒险风格', 0, 38);
+      ctx.restore();
+    }
+
+    // Subtle CRT scanlines
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.10)';
+    for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 1);
+  }
+  window.renderAt = renderAt;
+
+  let playing = false, curT = 0, lastNow = 0;
+  function stepAudio(prevT, nextT) {
+    if (nextT < prevT) fired.clear();
+    for (let i = 0; i < audioCues.length; i++) {
+      if (!fired.has(i) && nextT >= audioCues[i].t && prevT <= audioCues[i].t + 0.12) {
+        fired.add(i); audioCues[i].fn();
+      }
+    }
+  }
+  function loop(now) {
+    if (playing) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      const prev = curT; curT += dt;
+      if (curT >= DURATION) { curT = 0; fired.clear(); }
+      stepAudio(prev, curT);
+      renderAt(curT);
+      scrub.value = curT.toFixed(2);
+      timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+    }
+    requestAnimationFrame(loop);
+  }
+  function start(fromZero = false) {
+    ensureAudio(); overlay.classList.add('hidden');
+    if (fromZero) { curT = 0; fired.clear(); }
+    playing = true; lastNow = performance.now(); btnPlay.textContent = '⏸ 暂停';
+  }
+  function pause() { playing = false; btnPlay.textContent = '▶ 播放'; }
+
+  overlay.addEventListener('click', () => start(true));
+  canvas.addEventListener('click', () => playing ? pause() : start(false));
+  btnPlay.addEventListener('click', () => playing ? pause() : start(false));
+  btnReplay.addEventListener('click', () => start(true));
+  btnMute.addEventListener('click', () => {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 0.72;
+    btnMute.textContent = muted ? '🔇 静音' : '🔊 有声';
+  });
+  scrub.addEventListener('input', () => {
+    pause(); curT = parseFloat(scrub.value); fired.clear(); renderAt(curT);
+    timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+  });
+  btnExport.addEventListener('click', () => {
+    ensureAudio(); overlay.classList.add('hidden');
+    btnExport.disabled = true; btnExport.textContent = '⏺ 录制中(8s)...';
+    const vStream = canvas.captureStream(60);
+    const combined = new MediaStream([...vStream.getVideoTracks(), ...recordDest.stream.getAudioTracks()]);
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6000000 });
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+      a.download = '11-pixel-quest.webm'; a.click();
+      btnExport.disabled = false; btnExport.textContent = '🎥 导出 WebM';
+    };
+    curT = 0; fired.clear(); rec.start(); playing = true; lastNow = performance.now();
+    setTimeout(() => { pause(); rec.stop(); }, DURATION * 1000 + 120);
+  });
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'startWithSound') start(true);
+    if (e.data && e.data.type === 'stop') pause();
+  });
+
+  renderAt(5.85);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>10 · 液态融合球（WebGL2 SDF）— Cola Motion Styles</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #141518; color: #F7F8FA;
+  font-family: 'NotoSansSC', -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.stage-wrap {
+  position: relative; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center; padding: 14px 14px 66px;
+}
+canvas {
+  max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9;
+  border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,0.52);
+  background: #F4F5F8; cursor: pointer;
+}
+.sound-overlay {
+  position: absolute; inset: 0; bottom: 56px; display: flex; align-items: center; justify-content: center;
+  background: rgba(20, 21, 24, 0.28); backdrop-filter: blur(2px); cursor: pointer;
+  transition: opacity 0.25s ease;
+}
+.sound-overlay.hidden { opacity: 0; pointer-events: none; }
+.play-pill {
+  padding: 14px 28px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.7);
+  background: rgba(255, 255, 255, 0.92); color: #111827; font-weight: 900; font-size: 16px;
+  box-shadow: 0 16px 38px rgba(17, 24, 39, 0.22);
+}
+.hud {
+  position: fixed; left: 16px; right: 16px; bottom: 12px; height: 44px;
+  background: rgba(20, 21, 24, 0.92); border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  backdrop-filter: blur(10px);
+}
+.hud button {
+  background: #272930; color: #F7F8FA; border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+  cursor: pointer; font-family: inherit; white-space: nowrap;
+}
+.hud button:hover { background: #373A44; }
+.hud button.primary { background: #F1752D; border-color: #F1752D; color: #FFF; }
+.hud input[type=range] { flex: 1; accent-color: #F1752D; cursor: pointer; }
+.hud .time { font-family: 'JetBrainsMono', monospace; font-size: 12px; color: #9CA3AF; min-width: 74px; text-align: right; }
+.hud .tag { font-size: 12px; font-weight: 700; color: #38BDF8; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="stage-wrap">
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="overlay" class="sound-overlay">
+    <div class="play-pill">▶ 点击开启声画试播（10 · 液态融合球 WebGL2）</div>
+  </div>
+</div>
+<div class="hud">
+  <span class="tag">#10 液态融合</span>
+  <button id="btnPlay" class="primary">▶ 播放</button>
+  <button id="btnReplay">↻ 重播</button>
+  <input id="scrub" type="range" min="0" max="8" step="0.01" value="0" />
+  <span id="timeLabel" class="time">0.00 / 8.00s</span>
+  <button id="btnMute">🔊 有声</button>
+  <button id="btnExport">🎥 导出 WebM</button>
+</div>
+
+<script>
+(() => {
+  const W = 1280, H = 720, DURATION = 8.0;
+  window.DURATION = DURATION;
+
+  const outCanvas = document.getElementById('c');
+  const outCtx = outCanvas.getContext('2d');
+  const glCanvas = document.createElement('canvas');
+  glCanvas.width = W; glCanvas.height = H;
+  const gl = glCanvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+
+  const overlay = document.getElementById('overlay');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReplay = document.getElementById('btnReplay');
+  const btnMute = document.getElementById('btnMute');
+  const btnExport = document.getElementById('btnExport');
+  const scrub = document.getElementById('scrub');
+  const timeLabel = document.getElementById('timeLabel');
+
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const inv = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeInOutCubic = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  const easeOutBack = (t, s = 1.65) => { const u = t - 1; return 1 + (s + 1) * u * u * u + s * u * u; };
+
+  // --- Authentic Water Droplet & Crystal Glass Web Audio ---
+  let audioCtx = null, masterGain = null, recordDest = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.82;
+      recordDest = audioCtx.createMediaStreamDestination();
+      masterGain.connect(audioCtx.destination);
+      masterGain.connect(recordDest);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  // Minnaert resonant water-drop chirp (pure natural bubble plop!)
+  function playWaterDrop(fStart = 420, fEnd = 1280, vol = 0.26) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(fStart, now);
+    osc.frequency.exponentialRampToValueAtTime(fEnd, now + 0.068);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.088);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.11);
+  }
+
+  // Deep silky liquid merge thrum + harmonic crystal ping
+  function playMergeResonance(freq = 261.63) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    [1.0, 2.0, 2.756].forEach((mult, idx) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * mult * 0.94, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * mult, now + 0.08);
+      const amp = [0.22, 0.11, 0.06][idx];
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(amp, now + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now); osc.stop(now + 0.7);
+    });
+  }
+
+  // Glass-harp open chord bloom on ring expansion
+  function playGlassBloom() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const freqs = [261.63, 392.00, 493.88, 659.25, 783.99]; // Cmaj9
+    freqs.forEach((f, i) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + i * 0.055);
+      g.gain.setValueAtTime(0.001, now + i * 0.055);
+      g.gain.linearRampToValueAtTime(0.13, now + i * 0.055 + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 1.55);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now + i * 0.055); osc.stop(now + i * 0.055 + 1.65);
+    });
+  }
+
+  const audioCues = [
+    { t: 0.14, fn: () => playWaterDrop(360, 1080, 0.28) },
+    { t: 0.88, fn: () => playWaterDrop(520, 1460, 0.18) },
+    { t: 1.25, fn: () => playWaterDrop(600, 1620, 0.18) },
+    { t: 2.35, fn: () => { playWaterDrop(460, 1280, 0.22); playMergeResonance(261.63); } },
+    { t: 2.95, fn: () => { playWaterDrop(540, 1420, 0.22); playMergeResonance(329.63); } },
+    { t: 3.55, fn: () => { playWaterDrop(620, 1580, 0.24); playMergeResonance(392.00); } },
+    { t: 4.35, fn: () => { playWaterDrop(340, 1340, 0.28); playGlassBloom(); } },
+    { t: 6.40, fn: () => playWaterDrop(580, 1480, 0.16) },
+  ];
+  let fired = new Set();
+
+  // --- WebGL2 2.5D Liquid Glass Metaball Shader ---
+  let prog = null, uRes, uTime, uBalls, uColors, uCount, uSmoothK, uRingR, uRingA;
+  if (gl) {
+    const vsSrc = `#version 300 es
+      in vec2 aPos;
+      out vec2 vUv;
+      void main() {
+        vUv = aPos * 0.5 + 0.5;
+        gl_Position = vec4(aPos, 0.0, 1.0);
+      }`;
+    const fsSrc = `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      out vec4 outColor;
+      uniform vec2 uRes;
+      uniform float uTime;
+      uniform int uCount;
+      uniform vec3 uBalls[8];   // xy in aspect coords, z = radius
+      uniform vec3 uColors[8];
+      uniform float uSmoothK;
+      uniform float uRingR;
+      uniform float uRingA;
+
+      // Polynomial smooth-min returning (dist, blend factor)
+      vec2 smin(float a, float b, float k) {
+        float h = max(k - abs(a - b), 0.0) / k;
+        float m = h * h * 0.5;
+        float s = m * k * 0.5;
+        return (a < b) ? vec2(a - s, m) : vec2(b - s, 1.0 - m);
+      }
+
+      vec4 mapField(vec2 p) {
+        float d = 10.0;
+        vec3 col = vec3(0.95, 0.46, 0.18);
+        for (int i = 0; i < 8; i++) {
+          if (i >= uCount) break;
+          float di = length(p - uBalls[i].xy) - uBalls[i].z;
+          if (i == 0) {
+            d = di;
+            col = uColors[0];
+          } else {
+            vec2 res = smin(d, di, uSmoothK);
+            d = res.x;
+            col = mix(col, uColors[i], res.y);
+          }
+        }
+        return vec4(d, col);
+      }
+
+      void main() {
+        vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+
+        // Clean Porcelain Gallery Studio Background (zero muddy gray / zero purple slop)
+        float bgRad = length(uv * vec2(0.85, 1.05));
+        vec3 bg = mix(vec3(0.985, 0.987, 0.992), vec3(0.925, 0.935, 0.952), smoothstep(0.05, 1.05, bgRad));
+        // Subtle architectural micro-dot grid
+        vec2 gUv = fract(gl_FragCoord.xy / 36.0) - 0.5;
+        float dotMask = smoothstep(0.055, 0.03, length(gUv));
+        bg = mix(bg, vec3(0.82, 0.84, 0.88), dotMask * 0.42);
+
+        // Soft warm studio ambient light bleed
+        bg += vec3(0.95, 0.46, 0.18) * exp(-length(uv - vec2(-0.35, 0.25)) * 2.2) * 0.055;
+        bg += vec3(0.05, 0.65, 0.92) * exp(-length(uv - vec2(0.40, -0.22)) * 2.2) * 0.05;
+
+        // Expanding refractive liquid shockwave ring on climax
+        if (uRingA > 0.001) {
+          float rd = abs(length(uv) - uRingR);
+          float ringMask = exp(-rd * 58.0) * uRingA;
+          vec3 ringCol = mix(vec3(0.95, 0.46, 0.18), vec3(0.06, 0.65, 0.91), smoothstep(-0.4, 0.4, uv.x));
+          bg = mix(bg, ringCol, ringMask * 0.42);
+          bg += vec3(1.0) * exp(-rd * 110.0) * uRingA * 0.45;
+        }
+
+        // Soft studio cast shadow beneath metaballs
+        vec4 shField = mapField(uv + vec2(-0.018, 0.042));
+        float shadow = smoothstep(0.11, -0.04, shField.x) * 0.17;
+        bg *= (1.0 - shadow);
+
+        // Evaluate Liquid SDF Field + Analytic Normal
+        vec4 field = mapField(uv);
+        float d = field.x;
+        vec3 baseCol = field.yzw;
+
+        float aa = 1.6 / uRes.y;
+        float mask = smoothstep(aa, -aa, d);
+
+        if (mask > 0.001) {
+          float eps = 0.0025;
+          float dx = mapField(uv + vec2(eps, 0.0)).x - mapField(uv - vec2(eps, 0.0)).x;
+          float dy = mapField(uv + vec2(0.0, eps)).x - mapField(uv - vec2(0.0, eps)).x;
+          vec2 gRaw = vec2(dx, dy) / (2.0 * eps);
+          vec2 grad = gRaw / (length(gRaw) + 0.35);
+
+          // Smooth C4D-grade dome normal: horizontal slope tapers smoothly to 0 at sphere apex
+          float depth = clamp(-d * 4.6, 0.0, 1.0);
+          float slope = pow(1.0 - depth, 1.45);
+          float dome = sqrt(max(0.08, 1.0 - slope * slope));
+          vec3 N = normalize(vec3(grad * slope * 1.15, dome));
+          vec3 V = vec3(0.0, 0.0, 1.0);
+
+          // Studio two-point lighting
+          vec3 L1 = normalize(vec3(-0.55, 0.72, 0.68));
+          vec3 L2 = normalize(vec3(0.65, -0.45, 0.55));
+          vec3 H1 = normalize(L1 + V);
+          vec3 H2 = normalize(L2 + V);
+
+          float diff1 = max(dot(N, L1), 0.0);
+          float spec1 = pow(max(dot(N, H1), 0.0), 46.0);
+          float spec2 = pow(max(dot(N, H2), 0.0), 24.0);
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+
+          // Subsurface translucent glass tint + crisp specular highlight
+          vec3 refractBg = mix(bg, baseCol, 0.42 + 0.48 * (1.0 - depth * 0.45));
+          vec3 liq = refractBg * (0.78 + 0.34 * diff1);
+          liq += baseCol * (1.0 - depth) * 0.24;
+
+          // Subtle chromatic dispersion along grazing meniscus edge
+          vec3 disp = vec3(
+            smoothstep(0.25, 0.95, fresnel) * 0.16,
+            smoothstep(0.35, 0.95, fresnel) * 0.12,
+            smoothstep(0.18, 0.92, fresnel) * 0.24
+          );
+          liq += disp;
+          liq += vec3(1.0, 0.99, 0.97) * spec1 * 0.95;
+          liq += vec3(0.85, 0.96, 1.0) * spec2 * 0.28;
+          liq += vec3(1.0) * fresnel * 0.45;
+
+          // Subtle crisp dark edge meniscus for luxury definition
+          float edgeLine = smoothstep(0.012, 0.0, abs(d)) * 0.18;
+          liq = mix(liq, baseCol * 0.45, edgeLine);
+
+          bg = mix(bg, liq, mask);
+        }
+
+        // Subtle anti-banding film dither
+        float dither = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+        outColor = vec4(clamp(bg + dither, 0.0, 1.0), 1.0);
+      }`;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    uRes = gl.getUniformLocation(prog, 'uRes');
+    uTime = gl.getUniformLocation(prog, 'uTime');
+    uBalls = gl.getUniformLocation(prog, 'uBalls');
+    uColors = gl.getUniformLocation(prog, 'uColors');
+    uCount = gl.getUniformLocation(prog, 'uCount');
+    uSmoothK = gl.getUniformLocation(prog, 'uSmoothK');
+    uRingR = gl.getUniformLocation(prog, 'uRingR');
+    uRingA = gl.getUniformLocation(prog, 'uRingA');
+  }
+
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION);
+
+    // --- Choreograph 6 Liquid Glass Droplets in Aspect-Normalized Coordinates ---
+    // Core droplet enters with bounce, absorbs 4 colored droplets with sticky necks, then blooms
+    const pCoreIn = easeOutBack(inv(t, 0.06, 0.65), 1.8);
+    const pMerge1 = easeInOutCubic(inv(t, 1.65, 2.55));
+    const pMerge2 = easeInOutCubic(inv(t, 2.15, 3.15));
+    const pMerge3 = easeInOutCubic(inv(t, 2.65, 3.70));
+    const pMerge4 = easeInOutCubic(inv(t, 3.10, 4.10));
+    const pBloom  = easeOutCubic(inv(t, 4.30, 5.25));
+    const pOrbit  = inv(t, 5.10, 8.0);
+
+    // Core radius grows as droplets merge, then parts slightly to frame headline cleanly
+    let coreR = 0.105 * clamp(pCoreIn, 0, 1.2)
+              + 0.028 * pMerge1 + 0.026 * pMerge2 + 0.026 * pMerge3 + 0.024 * pMerge4;
+    const pulse = Math.sin(inv(t, 4.10, 4.45) * Math.PI) * 0.028;
+    coreR += pulse - pBloom * 0.042;
+
+    // After bloom (t > 4.3), core glides cleanly to the outer left/right framing the headline with generous breathing room
+    const coreX = lerp(0.0, -0.60, pBloom) + Math.sin(t * 1.4) * 0.012;
+    const coreY = lerp(0.0, 0.03, pBloom) + Math.cos(t * 1.7) * 0.012;
+
+    // 4 Merging Droplets -> orbit & coalesce -> after bloom re-emerge as delicate breathing pearls
+    const d1Ang = lerp(-2.4, -0.4, pMerge1) + pOrbit * 1.4;
+    const d1Dist = lerp(0.62, 0.03, pMerge1) + pBloom * 0.10;
+    const d1x = coreX + Math.cos(d1Ang) * d1Dist;
+    const d1y = coreY + Math.sin(d1Ang) * d1Dist;
+    const d1r = lerp(0.088, 0.052, pMerge1) * easeOutCubic(inv(t, 0.55, 1.10)) + pBloom * 0.022;
+
+    const d2Ang = lerp(0.6, 2.3, pMerge2) - pOrbit * 1.2;
+    const d2Dist = lerp(0.68, 0.02, pMerge2) + pBloom * 0.88;
+    const d2x = lerp(0.0, 0.60, pBloom) + Math.cos(d2Ang) * (pBloom > 0.01 ? lerp(d2Dist, 0.10, pBloom) : d2Dist);
+    const d2y = lerp(0.0, -0.02, pBloom) + Math.sin(d2Ang) * (pBloom > 0.01 ? lerp(d2Dist, 0.09, pBloom) : d2Dist);
+    const d2r = lerp(0.082, 0.05, pMerge2) * easeOutCubic(inv(t, 0.78, 1.32)) + pBloom * 0.062;
+
+    const d3Ang = lerp(2.2, 4.1, pMerge3) + pOrbit * 1.6;
+    const d3Dist = lerp(0.66, 0.02, pMerge3);
+    const d3x = lerp(Math.cos(d3Ang) * d3Dist, 0.68 + Math.cos(t * 1.5) * 0.05, pBloom);
+    const d3y = lerp(Math.sin(d3Ang) * d3Dist, 0.14 + Math.sin(t * 1.9) * 0.05, pBloom);
+    const d3r = lerp(0.076, 0.048, pMerge3) * easeOutCubic(inv(t, 1.00, 1.50)) + pBloom * 0.024;
+
+    const d4Ang = lerp(-0.8, 1.1, pMerge4) - pOrbit * 1.3;
+    const d4Dist = lerp(0.72, 0.02, pMerge4);
+    const d4x = lerp(Math.cos(d4Ang) * d4Dist, -0.68 + Math.sin(t * 1.6) * 0.05, pBloom);
+    const d4y = lerp(Math.sin(d4Ang) * d4Dist, -0.15 + Math.cos(t * 1.3) * 0.05, pBloom);
+    const d4r = lerp(0.072, 0.045, pMerge4) * easeOutCubic(inv(t, 1.22, 1.72)) + pBloom * 0.022;
+
+    const balls = new Float32Array([
+      coreX, coreY, Math.max(0.001, coreR),
+      d1x, d1y, Math.max(0.001, d1r),
+      d2x, d2y, Math.max(0.001, d2r),
+      d3x, d3y, Math.max(0.001, d3r),
+      d4x, d4y, Math.max(0.001, d4r),
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    // Luxury Apple-grade palette: Cola Orange, Sky Cyan, Emerald Mint, Warm Amber, Crisp Cobalt
+    const colors = new Float32Array([
+      0.945, 0.459, 0.176, // #F1752D Cola Orange
+      0.055, 0.647, 0.914, // #0EA5E9 Sky Cyan
+      0.063, 0.725, 0.506, // #10B981 Emerald
+      0.961, 0.620, 0.043, // #F59E0B Amber
+      0.145, 0.388, 0.922, // #2563EB Cobalt
+      0,0,0, 0,0,0, 0,0,0,
+    ]);
+
+    const ringP = inv(t, 4.30, 5.55);
+    const ringR = lerp(0.12, 0.95, easeOutCubic(ringP));
+    const ringA = ringP > 0 && ringP < 1 ? Math.sin(ringP * Math.PI) : 0;
+
+    if (gl && prog) {
+      gl.viewport(0, 0, W, H);
+      gl.useProgram(prog);
+      gl.uniform2f(uRes, W, H);
+      gl.uniform1f(uTime, t);
+      gl.uniform1i(uCount, 5);
+      gl.uniform3fv(uBalls, balls);
+      gl.uniform3fv(uColors, colors);
+      gl.uniform1f(uSmoothK, lerp(0.16, 0.12, pBloom));
+      gl.uniform1f(uRingR, ringR);
+      gl.uniform1f(uRingA, ringA);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    // Composite WebGL2 canvas + razor-sharp 2D editorial typography onto output canvas
+    outCtx.clearRect(0, 0, W, H);
+    outCtx.drawImage(glCanvas, 0, 0);
+
+    // Subtle top technical index line
+    outCtx.save();
+    outCtx.fillStyle = 'rgba(17, 24, 39, 0.42)';
+    outCtx.font = '700 13px JetBrainsMono, monospace';
+    outCtx.textAlign = 'left';
+    outCtx.fillText('STYLE 10 // WEBGL2 2D SDF METABALL', 42, 46);
+    outCtx.textAlign = 'right';
+    outCtx.fillText('SMOOTH-MIN LIQUID GLASS', W - 42, 46);
+    outCtx.restore();
+
+    // Subtle status label during merge phase (1.6 - 4.1s)
+    if (t >= 1.35 && t < 4.35) {
+      const aIn = easeOutCubic(inv(t, 1.35, 1.85));
+      const aOut = 1 - easeOutCubic(inv(t, 3.95, 4.35));
+      outCtx.save();
+      outCtx.globalAlpha = aIn * aOut;
+      outCtx.fillStyle = '#334155';
+      outCtx.font = '700 20px NotoSansSC, sans-serif';
+      outCtx.textAlign = 'center';
+      outCtx.fillText('多种灵感 · 正在无痕融合', W / 2, H - 72);
+      outCtx.restore();
+    }
+
+    // Climax Editorial Headline (t >= 4.45s) — centered cleanly between the two floating liquid pearls
+    if (t >= 4.45) {
+      const pTxt = easeOutCubic(inv(t, 4.45, 5.15));
+      const yOff = lerp(26, 0, pTxt);
+      outCtx.save();
+      outCtx.globalAlpha = pTxt;
+      outCtx.textAlign = 'center';
+      outCtx.textBaseline = 'middle';
+
+      // Eyebrow pill
+      outCtx.fillStyle = 'rgba(241, 117, 45, 0.12)';
+      outCtx.beginPath(); outCtx.roundRect(W / 2 - 116, H / 2 - 106 + yOff, 232, 34, 17); outCtx.fill();
+      outCtx.fillStyle = '#E05A14';
+      outCtx.font = '700 14px JetBrainsMono, monospace';
+      outCtx.fillText('LIQUID GLASS MOTION', W / 2, H / 2 - 89 + yOff);
+
+      // Bold Chinese Hero Title
+      outCtx.fillStyle = '#0F172A';
+      outCtx.font = '900 72px NotoSansSC, sans-serif';
+      outCtx.fillText('万物融合', W / 2, H / 2 - 14 + yOff);
+
+      outCtx.fillStyle = '#475569';
+      outCtx.font = '700 28px NotoSansSC, sans-serif';
+      outCtx.fillText('纯代码实时液态折射 · 零建模素材', W / 2, H / 2 + 56 + yOff);
+
+      // Bottom style badge
+      const pFoot = easeOutCubic(inv(t, 5.35, 5.95));
+      outCtx.globalAlpha = pFoot;
+      outCtx.fillStyle = '#0F172A';
+      outCtx.beginPath(); outCtx.roundRect(W / 2 - 112, H - 88, 224, 42, 21); outCtx.fill();
+      outCtx.fillStyle = '#FFFFFF';
+      outCtx.font = '700 16px NotoSansSC, sans-serif';
+      outCtx.fillText('10 · 液态融合球风格', W / 2, H - 66);
+      outCtx.restore();
+    }
+  }
+  window.renderAt = renderAt;
+
+  let playing = false, curT = 0, lastNow = 0;
+  function stepAudio(prevT, nextT) {
+    if (nextT < prevT) fired.clear();
+    for (let i = 0; i < audioCues.length; i++) {
+      if (!fired.has(i) && nextT >= audioCues[i].t && prevT <= audioCues[i].t + 0.14) {
+        fired.add(i); audioCues[i].fn();
+      }
+    }
+  }
+  function loop(now) {
+    if (playing) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      const prev = curT; curT += dt;
+      if (curT >= DURATION) { curT = 0; fired.clear(); }
+      stepAudio(prev, curT);
+      renderAt(curT);
+      scrub.value = curT.toFixed(2);
+      timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+    }
+    requestAnimationFrame(loop);
+  }
+  function start(fromZero = false) {
+    ensureAudio(); overlay.classList.add('hidden');
+    if (fromZero) { curT = 0; fired.clear(); }
+    playing = true; lastNow = performance.now(); btnPlay.textContent = '⏸ 暂停';
+  }
+  function pause() { playing = false; btnPlay.textContent = '▶ 播放'; }
+
+  overlay.addEventListener('click', () => start(true));
+  outCanvas.addEventListener('click', () => playing ? pause() : start(false));
+  btnPlay.addEventListener('click', () => playing ? pause() : start(false));
+  btnReplay.addEventListener('click', () => start(true));
+  btnMute.addEventListener('click', () => {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 0.82;
+    btnMute.textContent = muted ? '🔇 静音' : '🔊 有声';
+  });
+  scrub.addEventListener('input', () => {
+    pause(); curT = parseFloat(scrub.value); fired.clear(); renderAt(curT);
+    timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+  });
+  btnExport.addEventListener('click', () => {
+    ensureAudio(); overlay.classList.add('hidden');
+    btnExport.disabled = true; btnExport.textContent = '⏺ 录制中(8s)...';
+    const vStream = outCanvas.captureStream(60);
+    const combined = new MediaStream([...vStream.getVideoTracks(), ...recordDest.stream.getAudioTracks()]);
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6000000 });
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+      a.download = '10-liquid-metaball.webm'; a.click();
+      btnExport.disabled = false; btnExport.textContent = '🎥 导出 WebM';
+    };
+    curT = 0; fired.clear(); rec.start(); playing = true; lastNow = performance.now();
+    setTimeout(() => { pause(); rec.stop(); }, DURATION * 1000 + 120);
+  });
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'startWithSound') start(true);
+    if (e.data && e.data.type === 'stop') pause();
+  });
+
+  renderAt(2.85);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

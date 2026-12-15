@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>03 · 逐帧手绘 / 线条沸腾 — Cola Motion Styles</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #1B1917; color: #FAF5EA;
+  font-family: 'NotoSansSC', -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.stage-wrap {
+  position: relative; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center; padding: 14px 14px 66px;
+}
+canvas {
+  max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9;
+  border-radius: 12px; box-shadow: 0 24px 64px rgba(0,0,0,0.55);
+  background: #FAF5EA; cursor: pointer;
+}
+.sound-overlay {
+  position: absolute; inset: 0; bottom: 56px; display: flex; align-items: center; justify-content: center;
+  background: rgba(27, 25, 23, 0.34); backdrop-filter: blur(2px); cursor: pointer;
+  transition: opacity 0.25s ease;
+}
+.sound-overlay.hidden { opacity: 0; pointer-events: none; }
+.play-pill {
+  padding: 14px 26px; border-radius: 999px; border: 2px solid #231F20;
+  background: #FAF5EA; color: #231F20; font-weight: 900; font-size: 16px;
+  box-shadow: 0 8px 0 #231F20, 0 18px 36px rgba(0,0,0,0.35);
+}
+.hud {
+  position: fixed; left: 16px; right: 16px; bottom: 12px; height: 44px;
+  background: rgba(27, 25, 23, 0.92); border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  backdrop-filter: blur(10px);
+}
+.hud button {
+  background: #2E2A27; color: #FAF5EA; border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+  cursor: pointer; font-family: inherit; white-space: nowrap;
+}
+.hud button:hover { background: #44403C; }
+.hud button.primary { background: #F1752D; border-color: #F1752D; color: #FFF; }
+.hud input[type=range] { flex: 1; accent-color: #F1752D; cursor: pointer; }
+.hud .time { font-family: 'JetBrainsMono', monospace; font-size: 12px; color: #A8A29E; min-width: 74px; text-align: right; }
+.hud .tag { font-size: 12px; font-weight: 700; color: #F1752D; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="stage-wrap">
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="overlay" class="sound-overlay">
+    <div class="play-pill">▶ 点击开启声画试播（03 · 逐帧手绘沸腾线）</div>
+  </div>
+</div>
+<div class="hud">
+  <span class="tag">#03 手绘沸腾</span>
+  <button id="btnPlay" class="primary">▶ 播放</button>
+  <button id="btnReplay">↻ 重播</button>
+  <input id="scrub" type="range" min="0" max="8" step="0.01" value="0" />
+  <span id="timeLabel" class="time">0.00 / 8.00s</span>
+  <button id="btnMute">🔊 有声</button>
+  <button id="btnExport">🎥 导出 WebM</button>
+</div>
+
+<script>
+(() => {
+  const W = 1280, H = 720, DURATION = 8.0;
+  window.DURATION = DURATION;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReplay = document.getElementById('btnReplay');
+  const btnMute = document.getElementById('btnMute');
+  const btnExport = document.getElementById('btnExport');
+  const scrub = document.getElementById('scrub');
+  const timeLabel = document.getElementById('timeLabel');
+
+  const PAL = {
+    paper: '#FAF5EA',
+    ink: '#231F20',
+    sky: '#DCECF2',
+    hillFar: '#D2E2C9',
+    hillNear: '#B6D2A8',
+    body: '#F1752D',
+    bodyHi: '#F9A066',
+    blush: '#F48C72',
+    spark: '#F5B700',
+    cream: '#FFFDF7',
+  };
+
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const inv = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOut = t => 1 - Math.pow(1 - t, 3);
+  const easeIn = t => t * t * t;
+  const easeOutBack = (t, s = 1.7) => { const u = t - 1; return 1 + (s + 1) * u * u * u + s * u * u; };
+
+  // Deterministic 12fps Boiling Seed (isolated per element)
+  function hash(n) {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+  }
+  function boilNoise(boilFrame, id, idx, amp) {
+    return (hash(boilFrame * 37.3 + id * 113.7 + idx * 19.1) * 2 - 1) * amp;
+  }
+
+  // --- Organic Hand-Drawn Procedural Web Audio ---
+  let audioCtx = null, masterGain = null, recordDest = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.85;
+      recordDest = audioCtx.createMediaStreamDestination();
+      masterGain.connect(audioCtx.destination);
+      masterGain.connect(recordDest);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playPencilScratch(dur = 0.22, gainVal = 0.14) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      const env = Math.sin((i / d.length) * Math.PI);
+      d[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = audioCtx.createBufferSource(); src.buffer = buf;
+    const bp = audioCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 2.4;
+    const g = audioCtx.createGain(); g.gain.value = gainVal;
+    src.connect(bp); bp.connect(g); g.connect(masterGain);
+    src.start(now);
+  }
+
+  function playBubble(freq = 360) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.9, now + 0.09);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.13);
+  }
+
+  function playSurprise() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.2);
+  }
+
+  function playJumpBoing() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+    osc.frequency.exponentialRampToValueAtTime(310, now + 0.30);
+    g.gain.setValueAtTime(0.26, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(g); g.connect(masterGain);
+    osc.start(now); osc.stop(now + 0.36);
+  }
+
+  function playIdeaChord() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    [523.25, 659.25, 783.99, 987.77, 1318.5].forEach((f, i) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + i * 0.07);
+      g.gain.setValueAtTime(0.001, now + i * 0.07);
+      g.gain.linearRampToValueAtTime(0.18, now + i * 0.07 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.75);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now + i * 0.07); osc.stop(now + i * 0.07 + 0.8);
+    });
+  }
+
+  const audioCues = [
+    { t: 0.15, fn: () => playPencilScratch(0.35, 0.16) },
+    { t: 0.75, fn: () => playBubble(310) },
+    { t: 1.45, fn: () => playBubble(360) },
+    { t: 2.35, fn: () => playSurprise() },
+    { t: 2.85, fn: () => playPencilScratch(0.20, 0.12) },
+    { t: 4.15, fn: () => playPencilScratch(0.16, 0.15) },
+    { t: 4.55, fn: () => playJumpBoing() },
+    { t: 5.20, fn: () => playBubble(740) },
+    { t: 5.65, fn: () => playPencilScratch(0.18, 0.14) },
+    { t: 6.10, fn: () => playIdeaChord() },
+  ];
+  let fired = new Set();
+
+  // --- Boiling Hand-Drawn Primitives ---
+  function drawBoilBlob(pts, boilFrame, id, fill, stroke = PAL.ink, lw = 4.2, amp = 2.6) {
+    const jPts = pts.map((p, i) => [
+      p[0] + boilNoise(boilFrame, id, i * 2, amp),
+      p[1] + boilNoise(boilFrame, id, i * 2 + 1, amp),
+    ]);
+    ctx.beginPath();
+    for (let i = 0; i < jPts.length; i++) {
+      const p0 = jPts[i];
+      const p1 = jPts[(i + 1) % jPts.length];
+      const mx = (p0[0] + p1[0]) / 2, my = (p0[1] + p1[1]) / 2;
+      if (i === 0) {
+        const last = jPts[jPts.length - 1];
+        ctx.moveTo((last[0] + p0[0]) / 2, (last[1] + p0[1]) / 2);
+      }
+      ctx.quadraticCurveTo(p0[0], p0[1], mx, my);
+    }
+    ctx.closePath();
+    if (fill) {
+      // Soft watercolor double-wash feel
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.restore();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      // Subtle second ink pass for hand-drawn tooth
+      ctx.save();
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = lw * 0.55;
+      ctx.translate(boilNoise(boilFrame, id + 99, 1, 1.4), boilNoise(boilFrame, id + 99, 2, 1.4));
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function ellipsePts(cx, cy, rx, ry, n = 16) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      out.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+    }
+    return out;
+  }
+
+  function drawBoilStroke(p1, p2, boilFrame, id, lw = 4, color = PAL.ink, amp = 2.0) {
+    const mx = (p1[0] + p2[0]) / 2 + boilNoise(boilFrame, id, 3, amp * 1.3);
+    const my = (p1[1] + p2[1]) / 2 + boilNoise(boilFrame, id, 4, amp * 1.3);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p1[0] + boilNoise(boilFrame, id, 1, amp), p1[1] + boilNoise(boilFrame, id, 2, amp));
+    ctx.quadraticCurveTo(mx, my, p2[0] + boilNoise(boilFrame, id, 5, amp), p2[1] + boilNoise(boilFrame, id, 6, amp));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPaperGrain() {
+    ctx.save();
+    ctx.fillStyle = 'rgba(120, 96, 68, 0.045)';
+    for (let i = 0; i < 420; i++) {
+      const x = hash(i * 1.7 + 11) * W;
+      const y = hash(i * 3.1 + 29) * H;
+      const r = 1 + hash(i * 5.3) * 2.2;
+      ctx.fillRect(x, y, r, r);
+    }
+    ctx.restore();
+  }
+
+  function drawCharacter(x, y, sx, sy, mood, lookX, lookY, armLift, boilFrame) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(sx, sy);
+
+    // Shadow on grass
+    ctx.fillStyle = 'rgba(35, 31, 32, 0.14)';
+    ctx.beginPath(); ctx.ellipse(0, 8, 72 / sx, 16, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Little feet
+    drawBoilBlob(ellipsePts(-28, -4, 18, 12, 10), boilFrame, 21, '#D85A1A', PAL.ink, 3.8, 1.8);
+    drawBoilBlob(ellipsePts(28, -4, 18, 12, 10), boilFrame, 22, '#D85A1A', PAL.ink, 3.8, 1.8);
+
+    // Round handmade body (seated on y=0)
+    const bodyPts = [
+      [-68, -28], [-74, -84], [-58, -138], [0, -154],
+      [58, -138], [74, -84], [68, -28], [0, -12]
+    ];
+    drawBoilBlob(bodyPts, boilFrame, 30, PAL.body, PAL.ink, 4.8, 2.8);
+
+    // Soft watercolor belly highlight
+    drawBoilBlob(ellipsePts(-14, -104, 34, 24, 10), boilFrame, 31, 'rgba(255,244,224,0.34)', null, 0, 2.2);
+
+    // Little arms
+    const armY = -74 - armLift * 46;
+    drawBoilStroke([-66, -78], [-98, armY], boilFrame, 32, 7.5, PAL.ink, 2.0);
+    drawBoilStroke([66, -78], [98, armY], boilFrame, 33, 7.5, PAL.ink, 2.0);
+
+    // Blush cheeks
+    drawBoilBlob(ellipsePts(-40 + lookX * 4, -76 + lookY * 3, 14, 9, 8), boilFrame, 34, 'rgba(244,140,114,0.55)', null, 0, 1.4);
+    drawBoilBlob(ellipsePts(40 + lookX * 4, -76 + lookY * 3, 14, 9, 8), boilFrame, 35, 'rgba(244,140,114,0.55)', null, 0, 1.4);
+
+    // Eyes & Mouth by mood
+    const exL = -24 + lookX * 9, exR = 24 + lookX * 9, ey = -92 + lookY * 7;
+    if (mood === 'sleepy') {
+      drawBoilStroke([exL - 12, ey], [exL + 12, ey + 2], boilFrame, 40, 4.5, PAL.ink, 1.2);
+      drawBoilStroke([exR - 12, ey + 2], [exR + 12, ey], boilFrame, 41, 4.5, PAL.ink, 1.2);
+      // Small o mouth
+      drawBoilBlob(ellipsePts(lookX * 6, -66, 8, 9, 8), boilFrame, 42, '#7C2D12', PAL.ink, 3.2, 1.2);
+    } else if (mood === 'surprised') {
+      drawBoilBlob(ellipsePts(exL, ey, 11, 13, 10), boilFrame, 43, PAL.cream, PAL.ink, 3.6, 1.2);
+      drawBoilBlob(ellipsePts(exR, ey, 11, 13, 10), boilFrame, 44, PAL.cream, PAL.ink, 3.6, 1.2);
+      ctx.fillStyle = PAL.ink;
+      ctx.beginPath(); ctx.arc(exL + lookX * 3, ey + lookY * 3, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(exR + lookX * 3, ey + lookY * 3, 5, 0, Math.PI * 2); ctx.fill();
+      // Raised brows
+      drawBoilStroke([exL - 12, ey - 22], [exL + 10, ey - 26], boilFrame, 45, 3.8, PAL.ink, 1.0);
+      drawBoilStroke([exR - 10, ey - 26], [exR + 12, ey - 22], boilFrame, 46, 3.8, PAL.ink, 1.0);
+      drawBoilBlob(ellipsePts(lookX * 6, -64, 11, 13, 10), boilFrame, 47, '#7C2D12', PAL.ink, 3.4, 1.4);
+    } else if (mood === 'happy') {
+      // Joyful curved arc eyes
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 4.6; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(exL, ey + 5, 11, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+      ctx.beginPath(); ctx.arc(exR, ey + 5, 11, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+      // Big smile
+      ctx.beginPath(); ctx.arc(0, -72, 20, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION);
+    const boilFrame = Math.floor(t * 12);
+    ctx.clearRect(0, 0, W, H);
+
+    // Warm watercolor paper base
+    ctx.fillStyle = PAL.paper;
+    ctx.fillRect(0, 0, W, H);
+
+    // Gentle living camera push
+    const camScale = lerp(1.0, 1.08, easeOut(inv(t, 0, 7.5)));
+    const camX = W / 2 + Math.sin(t * 0.7) * 14;
+    const camY = H / 2 - inv(t, 4.4, 5.4) * 28 + inv(t, 5.4, 6.2) * 28;
+
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(camScale, camScale);
+    ctx.translate(-camX, -camY);
+
+    // Soft sky watercolor wash
+    drawBoilBlob([[-60, -40], [1340, -40], [1340, 440], [-60, 460]], boilFrame, 1, PAL.sky, null, 0, 4.0);
+
+    // Soft floating hand-drawn clouds
+    const cShift = t * 14;
+    drawBoilBlob(ellipsePts(240 + cShift, 155, 86, 36, 12), boilFrame, 2, PAL.cream, null, 0, 2.5);
+    drawBoilBlob(ellipsePts(980 - cShift * 0.7, 130, 108, 40, 12), boilFrame, 3, PAL.cream, null, 0, 2.5);
+
+    // Layered watercolor hills
+    drawBoilBlob([[-80, 520], [340, 405], [760, 455], [1360, 390], [1360, 780], [-80, 780]], boilFrame, 4, PAL.hillFar, null, 0, 3.2);
+    drawBoilBlob([[-80, 560], [420, 495], [900, 520], [1360, 480], [1360, 780], [-80, 780]], boilFrame, 5, PAL.hillNear, PAL.ink, 3.5, 2.6);
+
+    // Swaying grass tufts
+    for (let i = 0; i < 9; i++) {
+      const gx = 120 + i * 130 + (hash(i * 7) - 0.5) * 30;
+      const gy = 540 + (hash(i * 13) - 0.5) * 45;
+      const sway = Math.sin(t * 2.4 + i) * 7;
+      drawBoilStroke([gx, gy], [gx - 8 + sway, gy - 24], boilFrame, 60 + i * 2, 3.2, '#4F774B', 1.2);
+      drawBoilStroke([gx + 6, gy + 2], [gx + 14 + sway, gy - 20], boilFrame, 61 + i * 2, 3.2, '#4F774B', 1.2);
+    }
+
+    // --- Golden Idea Spark trajectory (appears t=1.9 -> caught at t=5.2) ---
+    let sparkX = 1160, sparkY = 250, sparkVis = 0;
+    if (t >= 1.8 && t < 5.3) {
+      sparkVis = 1;
+      const p = inv(t, 1.8, 4.9);
+      sparkX = lerp(1160, 640, easeOut(p));
+      sparkY = 235 + Math.sin(t * 4.5) * 34 - Math.sin(p * Math.PI) * 45;
+    }
+
+    // --- Character Choreography ---
+    let cx = 640, cy = 565, sx = 1, sy = 1, mood = 'sleepy', lookX = 0, lookY = 0, armLift = 0;
+    if (t < 2.2) {
+      // Sleepy gentle breathing
+      const br = Math.sin(t * 3.1);
+      sx = 1 + br * 0.03; sy = 1 - br * 0.035;
+      mood = 'sleepy';
+    } else if (t < 4.1) {
+      // Notice the spark! Take + anticipation
+      const pNotice = inv(t, 2.2, 2.6);
+      const pop = easeOutBack(pNotice, 2.0);
+      sx = lerp(1.06, 1.0, pop); sy = lerp(0.92, 1.0, pop);
+      mood = 'surprised';
+      lookX = clamp((sparkX - cx) / 360, -1, 1);
+      lookY = clamp((sparkY - (cy - 90)) / 260, -1, 1);
+      armLift = 0.35 * pop;
+    } else if (t < 4.55) {
+      // Anticipation crouch squash!
+      const pC = easeOut(inv(t, 4.1, 4.55));
+      sx = lerp(1.0, 1.28, pC); sy = lerp(1.0, 0.72, pC);
+      mood = 'surprised';
+      lookX = 0; lookY = -0.9; armLift = -0.25 * pC;
+    } else if (t < 5.65) {
+      // Parabolic jump + stretch!
+      const pJ = inv(t, 4.55, 5.65);
+      const arc = 4 * pJ * (1 - pJ);
+      cy = 565 - arc * 235;
+      const vel = Math.abs(1 - 2 * pJ);
+      sy = 1 + vel * 0.24; sx = 1 / Math.sqrt(sy);
+      mood = pJ > 0.52 ? 'happy' : 'surprised';
+      lookY = -0.8; armLift = 1.0;
+    } else if (t < 6.05) {
+      // Landing squash & settle
+      const pL = inv(t, 5.65, 6.05);
+      const sq = Math.sin(pL * Math.PI) * 0.22;
+      sx = 1 + sq; sy = 1 - sq;
+      mood = 'happy'; armLift = 0.8;
+    } else {
+      // Celebration bounce!
+      const pH = t - 6.05;
+      const b = Math.abs(Math.sin(pH * 5.2));
+      cy = 565 - b * 22;
+      sx = 1 - b * 0.05; sy = 1 + b * 0.06;
+      mood = 'happy'; armLift = 0.85 + Math.sin(pH * 10) * 0.2;
+    }
+
+    drawCharacter(cx, cy, sx, sy, mood, lookX, lookY, armLift, boilFrame);
+
+    // Painted emote marks (No typed text sentences!)
+    if (t < 2.1) {
+      for (let i = 0; i < 3; i++) {
+        const zt = (t * 0.7 + i * 0.33) % 1;
+        const zx = cx + 65 + zt * 48;
+        const zy = cy - 150 - zt * 85;
+        ctx.save();
+        ctx.globalAlpha = Math.sin(zt * Math.PI);
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        const zs = 10 + zt * 8;
+        ctx.beginPath();
+        ctx.moveTo(zx - zs, zy - zs); ctx.lineTo(zx + zs, zy - zs);
+        ctx.lineTo(zx - zs, zy + zs); ctx.lineTo(zx + zs, zy + zs);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (t >= 2.28 && t < 3.55) {
+      const pe = easeOutBack(inv(t, 2.28, 2.60), 2.2);
+      ctx.save();
+      ctx.translate(cx - 95, cy - 185);
+      ctx.rotate(-0.18);
+      ctx.scale(pe, pe);
+      drawBoilStroke([0, -24], [0, 8], boilFrame, 80, 8, '#E63946', 1.4);
+      drawBoilBlob(ellipsePts(0, 24, 5.5, 5.5, 8), boilFrame, 81, '#E63946', PAL.ink, 2.2, 1.0);
+      ctx.restore();
+    }
+
+    // Floating Golden Spark with real additive glow
+    if (sparkVis > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(sparkX, sparkY, 4, sparkX, sparkY, 72);
+      g.addColorStop(0, 'rgba(255, 224, 102, 0.95)');
+      g.addColorStop(1, 'rgba(255, 224, 102, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(sparkX, sparkY, 72, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      const spPts = [];
+      for (let i = 0; i < 8; i++) {
+        const rad = i % 2 === 0 ? 26 : 11;
+        const a = (i * Math.PI) / 4 + t * 2.5;
+        spPts.push([sparkX + Math.cos(a) * rad, sparkY + Math.sin(a) * rad]);
+      }
+      drawBoilBlob(spPts, boilFrame, 90, PAL.spark, PAL.ink, 3.2, 1.8);
+    }
+
+    // Lightbulb Idea Celebration (t >= 6.0)
+    if (t >= 6.0) {
+      const pBulb = easeOutBack(inv(t, 6.0, 6.45), 2.0);
+      const bx = cx, by = cy - 235;
+
+      // Additive warm glow
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(bx, by, 10, bx, by, 155 * pBulb);
+      g.addColorStop(0, 'rgba(255, 214, 70, 0.95)');
+      g.addColorStop(0.55, 'rgba(241, 117, 45, 0.35)');
+      g.addColorStop(1, 'rgba(255, 214, 70, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(bx, by, 155 * pBulb, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.scale(pBulb, pBulb);
+      drawBoilBlob(ellipsePts(0, -8, 30, 32, 12), boilFrame, 95, '#FFE066', PAL.ink, 4.2, 2.0);
+      drawBoilBlob([[-14, 20], [14, 20], [11, 36], [-11, 36]], boilFrame, 96, '#A8A29E', PAL.ink, 3.6, 1.2);
+      // Rays
+      for (let i = 0; i < 7; i++) {
+        const ang = -Math.PI * 0.92 + (i / 6) * Math.PI * 0.84;
+        const r1 = 46, r2 = 64 + Math.sin(t * 10 + i) * 6;
+        drawBoilStroke([Math.cos(ang)*r1, Math.sin(ang)*r1 - 8], [Math.cos(ang)*r2, Math.sin(ang)*r2 - 8], boilFrame, 100 + i, 3.8, '#F1752D', 1.4);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Subtle hand-painted style signature at bottom right on closing beat
+    if (t > 6.35) {
+      const pTag = easeOut(inv(t, 6.35, 6.85));
+      ctx.save();
+      ctx.globalAlpha = pTag;
+      drawBoilBlob([[860, 622], [1246, 622], [1246, 690], [860, 690]], boilFrame, 130, PAL.cream, PAL.ink, 3.4, 1.8);
+      ctx.fillStyle = PAL.ink;
+      ctx.font = '900 24px NotoSansSC, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('03 · 逐帧手绘沸腾线', 1053, 656);
+      ctx.restore();
+    }
+
+    // Watercolor paper grain overlay
+    drawPaperGrain();
+  }
+  window.renderAt = renderAt;
+
+  let playing = false, curT = 0, lastNow = 0;
+  function stepAudio(prevT, nextT) {
+    if (nextT < prevT) fired.clear();
+    for (let i = 0; i < audioCues.length; i++) {
+      if (!fired.has(i) && nextT >= audioCues[i].t && prevT <= audioCues[i].t + 0.15) {
+        fired.add(i); audioCues[i].fn();
+      }
+    }
+  }
+  function loop(now) {
+    if (playing) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      const prev = curT; curT += dt;
+      if (curT >= DURATION) { curT = 0; fired.clear(); }
+      stepAudio(prev, curT);
+      renderAt(curT);
+      scrub.value = curT.toFixed(2);
+      timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+    }
+    requestAnimationFrame(loop);
+  }
+  function start(fromZero = false) {
+    ensureAudio(); overlay.classList.add('hidden');
+    if (fromZero) { curT = 0; fired.clear(); }
+    playing = true; lastNow = performance.now(); btnPlay.textContent = '⏸ 暂停';
+  }
+  function pause() { playing = false; btnPlay.textContent = '▶ 播放'; }
+
+  overlay.addEventListener('click', () => start(true));
+  canvas.addEventListener('click', () => playing ? pause() : start(false));
+  btnPlay.addEventListener('click', () => playing ? pause() : start(false));
+  btnReplay.addEventListener('click', () => start(true));
+  btnMute.addEventListener('click', () => {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 0.85;
+    btnMute.textContent = muted ? '🔇 静音' : '🔊 有声';
+  });
+  scrub.addEventListener('input', () => {
+    pause(); curT = parseFloat(scrub.value); fired.clear(); renderAt(curT);
+    timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+  });
+  btnExport.addEventListener('click', () => {
+    ensureAudio(); overlay.classList.add('hidden');
+    btnExport.disabled = true; btnExport.textContent = '⏺ 录制中(8s)...';
+    const vStream = canvas.captureStream(60);
+    const combined = new MediaStream([...vStream.getVideoTracks(), ...recordDest.stream.getAudioTracks()]);
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6000000 });
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+      a.download = '03-handdrawn-boil.webm'; a.click();
+      btnExport.disabled = false; btnExport.textContent = '🎥 导出 WebM';
+    };
+    curT = 0; fired.clear(); rec.start(); playing = true; lastNow = performance.now();
+    setTimeout(() => { pause(); rec.stop(); }, DURATION * 1000 + 120);
+  });
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'startWithSound') start(true);
+    if (e.data && e.data.type === 'stop') pause();
+  });
+
+  renderAt(6.5);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

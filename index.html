@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Cola 12 风格代码动效短片库 · 声画强切试播台</title>
+<style>
+:root {
+  --bg: #F6F5F1;
+  --surface: #FFFFFF;
+  --ink: #161615;
+  --mute: #6B6A65;
+  --line: #E2E0D8;
+  --accent: #F1752D;
+  --accent-soft: #FFF1E8;
+  --dark: #141413;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: 'NotoSansSC', -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.5; padding-bottom: 64px;
+}
+header {
+  max-width: 1220px; margin: 0 auto; padding: 28px 24px 18px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px;
+}
+.brand-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.badge {
+  font-family: 'JetBrainsMono', monospace; font-size: 11px; font-weight: 700;
+  background: var(--dark); color: #FFF; padding: 3px 9px; border-radius: 6px; letter-spacing: 0.04em;
+}
+.badge.mit { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(241,117,45,0.3); }
+h1 { font-size: 30px; font-weight: 900; letter-spacing: -0.02em; }
+.subtitle { color: var(--mute); font-size: 14px; margin-top: 4px; }
+
+/* Channel-Surfing Live Stage */
+.deck {
+  max-width: 1220px; margin: 0 auto 36px; padding: 0 24px;
+  display: grid; grid-template-columns: 1.75fr 1fr; gap: 18px;
+}
+@media (max-width: 960px) { .deck { grid-template-columns: 1fr; } }
+
+.player-shell {
+  background: var(--dark); border-radius: 18px; overflow: hidden;
+  border: 1px solid #262624; box-shadow: 0 22px 48px rgba(20,20,19,0.14);
+  display: flex; flex-direction: column;
+}
+.player-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 11px 16px; border-bottom: 1px solid rgba(255,255,255,0.08);
+  color: #E4E4E7; font-size: 13px; font-weight: 700;
+}
+.player-bar .live-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #EF4444; margin-right: 8px; box-shadow: 0 0 10px #EF4444;
+}
+.player-bar a {
+  color: #A1A1AA; text-decoration: none; font-size: 12px; font-family: 'JetBrainsMono', monospace;
+}
+.player-bar a:hover { color: #FFF; }
+.frame-box { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0B0B0A; }
+iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+.channel-panel {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+  padding: 18px; display: flex; flex-direction: column; gap: 12px;
+  box-shadow: 0 14px 36px rgba(20,20,19,0.05);
+}
+.panel-head { display: flex; justify-content: space-between; align-items: center; }
+.panel-head h2 { font-size: 16px; font-weight: 900; }
+.panel-head span { font-size: 12px; color: var(--accent); font-weight: 700; }
+
+.ch-list { display: flex; flex-direction: column; gap: 8px; }
+.ch-btn {
+  width: 100%; text-align: left; padding: 11px 13px; border-radius: 12px;
+  border: 1.5px solid var(--line); background: #FAF9F6; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  transition: all 0.15s ease; font-family: inherit;
+}
+.ch-btn:hover { border-color: #BDBAB0; background: #FFF; }
+.ch-btn.active {
+  border-color: var(--accent); background: var(--accent-soft);
+  box-shadow: 0 6px 16px rgba(241,117,45,0.14);
+}
+.ch-left { display: flex; align-items: center; gap: 10px; }
+.ch-num {
+  font-family: 'JetBrainsMono', monospace; font-weight: 800; font-size: 13px;
+  width: 30px; height: 30px; border-radius: 8px; background: var(--dark); color: #FFF;
+  display: grid; place-items: center; flex-shrink: 0;
+}
+.ch-btn.active .ch-num { background: var(--accent); }
+.ch-name { font-size: 14px; font-weight: 900; color: var(--ink); }
+.ch-sfx { font-size: 11.5px; color: var(--mute); margin-top: 2px; }
+.ch-play {
+  font-size: 11px; font-weight: 800; padding: 4px 8px; border-radius: 6px;
+  background: var(--dark); color: #FFF; white-space: nowrap;
+}
+.ch-btn.active .ch-play { background: var(--accent); }
+
+.prompt-box {
+  margin-top: auto; background: #F5F4F0; border: 1px solid var(--line);
+  border-radius: 10px; padding: 11px 12px;
+}
+.prompt-label {
+  font-size: 11px; font-weight: 700; color: var(--mute);
+  display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+}
+.prompt-text { font-size: 12.5px; color: var(--ink); font-weight: 700; }
+.copy-btn {
+  border: 1px solid var(--line); background: #FFF; color: var(--ink);
+  font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+}
+.copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* 12-Style Catalog Grid */
+.section { max-width: 1220px; margin: 0 auto; padding: 0 24px; }
+.section-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-bottom: 16px; border-bottom: 1px solid var(--line); padding-bottom: 10px;
+}
+.section-head h2 { font-size: 20px; font-weight: 900; }
+.section-head span { font-size: 13px; color: var(--mute); }
+
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 960px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 620px) { .grid { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.card:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(20,20,19,0.07); }
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.card-tier {
+  font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+  background: #F1F0EA; color: var(--mute);
+}
+.card-status {
+  font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;
+}
+.card-status.ready { background: #ECFDF5; color: #059669; }
+.card-status.spec { background: #F4F4F5; color: #71717A; }
+.card-title { font-size: 16px; font-weight: 900; display: flex; align-items: center; gap: 8px; }
+.card-title code {
+  font-family: 'JetBrainsMono', monospace; font-size: 12px;
+  background: var(--dark); color: #FFF; padding: 2px 6px; border-radius: 5px;
+}
+.card-desc { font-size: 12.5px; color: #3F3F46; }
+.card-sfx { font-size: 12px; color: var(--mute); background: #FAF9F6; padding: 7px 9px; border-radius: 8px; }
+.swatches { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.sw { width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.16); }
+.card-foot {
+  margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--line);
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.mini-btn {
+  border: 1px solid var(--line); background: #FFF; color: var(--ink);
+  font-size: 12px; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+}
+.mini-btn.play { background: var(--accent); border-color: var(--accent); color: #FFF; }
+.mini-btn:hover { opacity: 0.9; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand-row">
+      <span class="badge">COLA SKILL · v1.0</span>
+      <span class="badge mit">MIT 100% 商用合规基底</span>
+      <span class="badge mit">Browser-First + Web Audio</span>
+    </div>
+    <h1>12 套代码动效短片库 · 声画强切试播台</h1>
+    <p class="subtitle">点击右侧任意已上线风格，画面与原生声音立刻“换台强切”；每个样片支持浏览器一键导出带声 WebM。</p>
+  </div>
+</header>
+
+<section class="deck">
+  <div class="player-shell">
+    <div class="player-bar">
+      <div><span class="live-dot"></span><span id="nowTitle">01 · 贴纸人科普 MG（回形针风）</span></div>
+      <a id="openDirect" href="demos/01-paperclip-explainer.html" target="_blank">单独全屏打开 ↗</a>
+    </div>
+    <div class="frame-box">
+      <iframe id="stageFrame" src="demos/01-paperclip-explainer.html" allow="autoplay"></iframe>
+    </div>
+  </div>
+
+  <div class="channel-panel">
+    <div class="panel-head">
+      <h2>5 档声画强切样片</h2>
+      <span>点击即有声切台</span>
+    </div>
+    <div id="chList" class="ch-list"></div>
+    <div class="prompt-box">
+      <div class="prompt-label">
+        <span>Cola 一句话调用指令</span>
+        <button id="copyActive" class="copy-btn">复制指令</button>
+      </div>
+      <div id="activePrompt" class="prompt-text"></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>完整 12 套风格选单（Skill 注册表）</h2>
+    <span>已内置 5 套完整带声样片 · 其余 7 套已完成色板/大招/声音配方定义</span>
+  </div>
+  <div id="grid" class="grid"></div>
+</section>
+
+<script>
+const STYLES = [
+  { num: '01', tier: 'A · 高频实用', name: '贴纸人科普 MG（回形针风）', demo: 'demos/01-paperclip-explainer.html',
+    sfxShort: '纸片翻页 + 图钉落点 + 刻度滴答',
+    move: '超大暖纸画布丝滑运镜，3.5px 粗墨线白边贴纸弹跳落位并拉出对比数据柱。',
+    palette: ['#F5F0E6','#18181B','#E63946','#2563EB','#F59E0B'],
+    prompt: '用 cola-motion-styles 里的 01 号贴纸人科普 MG 风格，做一个 10 秒单文件 HTML 动效短片，主题是《一句话拆解 XXX 原理》，带 Web Audio 音效与一键导出按钮。' },
+  { num: '05', tier: 'B · 商务高级', name: '一形万象 · 几何形变', demo: 'demos/05-shape-morph.html',
+    sfxShort: '马林巴敲击 + 磁吸扫风 + 暖和弦',
+    move: '64 顶点统一轮廓丝滑拓扑变形（圆→气泡→闪电→播放键），高潮色块满屏清屏反转明暗。',
+    palette: ['#0E1117','#F7F6F2','#F1752D','#10B981','#2563EB'],
+    prompt: '用 cola-motion-styles 里的 05 号一形万象几何形变风格，做一个 8 秒产品多能力丝滑切换短片，主题是《XXX》，带马林巴与转场音效。' },
+  { num: '10', tier: 'C · 视觉王炸', name: '液态融合球（WebGL2）', demo: 'demos/10-liquid-metaball.html',
+    sfxShort: '真实水滴气泡音 + 玻璃琴共鸣和弦',
+    move: 'WebGL2 2D SDF 液态玻璃融球，多颗高光液滴拉出粘稠液桥无痕融合，冲击波环展开主标题。',
+    palette: ['#F4F5F8','#0F172A','#F1752D','#0EA5E9','#10B981'],
+    prompt: '用 cola-motion-styles 里的 10 号液态融合球风格，做一个 8 秒苹果风多能力融合开场短片，主题是《XXX》，带清脆水滴与玻璃共鸣音。' },
+  { num: '03', tier: 'A · 高频实用', name: '逐帧手绘 / 线条沸腾', demo: 'demos/03-handdrawn-boil.html',
+    sfxShort: '铅笔沙沙画纸 + 冒泡 + 灵感和弦',
+    move: '12Hz 确定性手绘沸腾线 + 暖水彩叠色，小角色经挤压拉伸跳起抓住灵感点亮灯泡。',
+    palette: ['#FAF5EA','#231F20','#F1752D','#B6D2A8','#F5B700'],
+    prompt: '用 cola-motion-styles 里的 03 号逐帧手绘沸腾线风格，做一个 8 秒无大段文字的治愈小角色短片，剧情是《XXX》，带手绘音效。' },
+  { num: '11', tier: 'C · 视觉王炸', name: '8-bit 复古像素冒险', demo: 'demos/11-pixel-quest.html',
+    sfxShort: 'NES 芯片旋律 + 跳跃 + 吃币升级',
+    move: '320×180 锐利整数倍像素横版跑跳顶问号砖块、金币喷涌、经验条飙满弹出 LEVEL UP。',
+    palette: ['#1B1F3B','#4A90E2','#F5B700','#E63946','#2EC4B6'],
+    prompt: '用 cola-motion-styles 里的 11 号 8-bit 像素冒险风格，做一个 8 秒趣味升级进度短片，主题是《XXX 技能满级》，带 8-bit 芯片音效。' },
+  { num: '02', tier: 'A · 高频实用', name: '9:16 竖屏综艺花字', demo: null,
+    sfxShort: '反差冷场停顿 + 轻快弹跳提示音',
+    move: '3 层厚描边立体大字过冲砸屏，配反差黑白定格与矢量爆发贴片（适合配真人吐槽口播）。',
+    palette: ['#FFFDF5','#141414','#FF3B30','#FFD60A','#00C7BE'],
+    prompt: '用 cola-motion-styles 里的 02 号 9:16 竖屏综艺花字风格，做一个 8 秒带剧情反差的短视频钩子短片，金句是《XXX》。' },
+  { num: '04', tier: 'A · 高频实用', name: '一笔画线条动画', demo: null,
+    sfxShort: '钢笔划纸 + 轻敲节点',
+    move: '单根永不断开的墨线随笔尖游走连续勾勒意象，85% 留白 + 单朱红点睛。',
+    palette: ['#F8F7F3','#111111','#D93829','#A8A29E'],
+    prompt: '用 cola-motion-styles 里的 04 号一笔画线条风格，做一个 10 秒极简品牌/流程串联短片，主题是《XXX》。' },
+  { num: '06', tier: 'B · 商务高级', name: '现代扁平矢量 MG', demo: null,
+    sfxShort: '机械卡扣 + 柔和风声',
+    move: '严格 8px 网格对齐，UI 模块按 20:50:30 节拍错峰 2–4 帧弹性咬合拼装。',
+    palette: ['#FFFFFF','#111827','#2563EB','#F97316','#F3F4F6'],
+    prompt: '用 cola-motion-styles 里的 06 号现代扁平矢量 MG 风格，做一个 12 秒 SaaS 功能速报短片，主题是《XXX》。' },
+  { num: '07', tier: 'B · 商务高级', name: '包豪斯几何网格', demo: null,
+    sfxShort: '120 BPM 木鱼 + 鼓点卡拍',
+    move: '红黄蓝三原色几何块在可见黄金网格中按 120 BPM 强节拍滑入、翻转与字格重组。',
+    palette: ['#F2EFE9','#121212','#D62828','#1D4ED8','#F4B400'],
+    prompt: '用 cola-motion-styles 里的 07 号包豪斯几何网格风格，做一个 10 秒设计感榜单/倒计时短片，主题是《XXX》。' },
+  { num: '08', tier: 'B · 商务高级', name: '弥散极光 / 玻璃折射', demo: null,
+    sfxShort: '空灵宽频合成器 + 玻璃轻敲',
+    move: '低饱和天青/暖琥珀流动极光背景，1px 高光磨砂玻璃透镜滑过文字产生清晰折射。',
+    palette: ['#0B1020','#F8FAFC','#38BDF8','#FB923C','#34D399'],
+    prompt: '用 cola-motion-styles 里的 08 号弥散极光玻璃风格，做一个 10 秒苹果风产品发布开场短片，主题是《XXX》。' },
+  { num: '09', tier: 'C · 视觉王炸', name: '等轴 2.5D 生长世界', demo: null,
+    sfxShort: '积木清脆搭扣 + 上升音阶',
+    move: '30° 正交三面受光微缩模块从地底波浪弹起生长，流光脉冲沿数据管道穿梭。',
+    palette: ['#EEF2F6','#1E293B','#F97316','#0EA5E9','#10B981'],
+    prompt: '用 cola-motion-styles 里的 09 号等轴 2.5D 生长风格，做一个 10 秒系统架构/生态演示短片，主题是《XXX》。' },
+  { num: '12', tier: 'C · 视觉王炸', name: '科幻战术 HUD / FUI', demo: null,
+    sfxShort: '精准发车提示音（真实引擎声需外挂 SeedAudio）',
+    move: '第一人称高速透视隧道 + 悬浮极简遥测标尺，适合跑分对比与燃向性能揭秘。',
+    palette: ['#070B11','#EF4444','#F59E0B','#22D3EE','#10B981'],
+    prompt: '用 cola-motion-styles 里的 12 号科幻战术 HUD 风格，做一个 8 秒第一视角高速透视性能揭秘短片，主题是《XXX》。' },
+];
+
+const chList = document.getElementById('chList');
+const grid = document.getElementById('grid');
+const stageFrame = document.getElementById('stageFrame');
+const nowTitle = document.getElementById('nowTitle');
+const openDirect = document.getElementById('openDirect');
+const activePrompt = document.getElementById('activePrompt');
+const copyActive = document.getElementById('copyActive');
+
+const demos = STYLES.filter(s => s.demo);
+let activeNum = demos[0].num;
+
+function copyText(text, btn) {
+  navigator.clipboard.writeText(text).then(() => {
+    const old = btn.textContent;
+    btn.textContent = '已复制 ✓';
+    setTimeout(() => btn.textContent = old, 1200);
+  });
+}
+
+function switchChannel(style, autoPlaySound = true) {
+  activeNum = style.num;
+  nowTitle.textContent = `${style.num} · ${style.name}`;
+  openDirect.href = style.demo;
+  activePrompt.textContent = style.prompt;
+
+  document.querySelectorAll('.ch-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.num === style.num);
+  });
+
+  // Clean hard cut: stop previous, load new, fire startWithSound right on load
+  try { stageFrame.contentWindow.postMessage({ type: 'stop' }, '*'); } catch (_) {}
+  stageFrame.onload = () => {
+    if (autoPlaySound) {
+      setTimeout(() => {
+        try { stageFrame.contentWindow.postMessage({ type: 'startWithSound' }, '*'); } catch (_) {}
+      }, 60);
+    }
+  };
+  stageFrame.src = style.demo;
+}
+
+demos.forEach(s => {
+  const btn = document.createElement('button');
+  btn.className = 'ch-btn' + (s.num === activeNum ? ' active' : '');
+  btn.dataset.num = s.num;
+  btn.innerHTML = `
+    <div class="ch-left">
+      <div class="ch-num">${s.num}</div>
+      <div>
+        <div class="ch-name">${s.name}</div>
+        <div class="ch-sfx">${s.sfxShort}</div>
+      </div>
+    </div>
+    <span class="ch-play">▶ 切台</span>
+  `;
+  btn.addEventListener('click', () => switchChannel(s, true));
+  chList.appendChild(btn);
+});
+
+activePrompt.textContent = demos[0].prompt;
+copyActive.addEventListener('click', () => {
+  const cur = STYLES.find(s => s.num === activeNum) || demos[0];
+  copyText(cur.prompt, copyActive);
+});
+
+// Sort catalog grid by num ascending 01..12
+[...STYLES].sort((a, b) => Number(a.num) - Number(b.num)).forEach(s => {
+  const card = document.createElement('div');
+  card.className = 'card';
+  const swatches = s.palette.map(c => `<span class="sw" style="background:${c}"></span>`).join('');
+  card.innerHTML = `
+    <div class="card-top">
+      <span class="card-tier">${s.tier}</span>
+      <span class="card-status ${s.demo ? 'ready' : 'spec'}">${s.demo ? '● 含声样片已上线' : '○ Skill 规范就绪'}</span>
+    </div>
+    <div class="card-title"><code>${s.num}</code><span>${s.name}</span></div>
+    <div class="card-desc">${s.move}</div>
+    <div class="card-sfx">原生音轨：${s.sfxShort}</div>
+    <div class="swatches">${swatches}</div>
+    <div class="card-foot">
+      <button class="mini-btn copy">复制调用词</button>
+      ${s.demo ? '<button class="mini-btn play">▶ 顶部试播</button>' : '<span style="font-size:11px;color:#A1A1AA">一句话实时生成</span>'}
+    </div>
+  `;
+  card.querySelector('.copy').addEventListener('click', e => copyText(s.prompt, e.target));
+  const playBtn = card.querySelector('.play');
+  if (playBtn) {
+    playBtn.addEventListener('click', () => {
+      switchChannel(s, true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+  grid.appendChild(card);
+});
+</script>
+</body>
+</html>

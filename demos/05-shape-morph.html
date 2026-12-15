@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>05 · 一形万象 · 几何形变 — Cola Motion Styles</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #0B0D12; color: #F8FAFC;
+  font-family: 'NotoSansSC', -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.stage-wrap {
+  position: relative; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center; padding: 14px 14px 66px;
+}
+canvas {
+  max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9;
+  border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,0.62);
+  background: #0E1117; cursor: pointer;
+}
+.sound-overlay {
+  position: absolute; inset: 0; bottom: 56px; display: flex; align-items: center; justify-content: center;
+  background: rgba(11, 13, 18, 0.36); backdrop-filter: blur(2px); cursor: pointer;
+  transition: opacity 0.25s ease;
+}
+.sound-overlay.hidden { opacity: 0; pointer-events: none; }
+.play-pill {
+  padding: 14px 28px; border-radius: 999px; border: 1.5px solid rgba(255,255,255,0.22);
+  background: #F8FAFC; color: #0E1117; font-weight: 900; font-size: 16px;
+  box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+}
+.hud {
+  position: fixed; left: 16px; right: 16px; bottom: 12px; height: 44px;
+  background: rgba(20, 22, 28, 0.94); border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  backdrop-filter: blur(10px);
+}
+.hud button {
+  background: #242834; color: #F8FAFC; border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 700;
+  cursor: pointer; font-family: inherit; white-space: nowrap;
+}
+.hud button:hover { background: #343A4B; }
+.hud button.primary { background: #F1752D; border-color: #F1752D; color: #FFF; }
+.hud input[type=range] { flex: 1; accent-color: #F1752D; cursor: pointer; }
+.hud .time { font-family: 'JetBrainsMono', monospace; font-size: 12px; color: #94A3B8; min-width: 74px; text-align: right; }
+.hud .tag { font-size: 12px; font-weight: 700; color: #10B981; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="stage-wrap">
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="overlay" class="sound-overlay">
+    <div class="play-pill">▶ 点击开启声画试播（05 · 一形万象几何形变）</div>
+  </div>
+</div>
+<div class="hud">
+  <span class="tag">#05 几何形变</span>
+  <button id="btnPlay" class="primary">▶ 播放</button>
+  <button id="btnReplay">↻ 重播</button>
+  <input id="scrub" type="range" min="0" max="8" step="0.01" value="0" />
+  <span id="timeLabel" class="time">0.00 / 8.00s</span>
+  <button id="btnMute">🔊 有声</button>
+  <button id="btnExport">🎥 导出 WebM</button>
+</div>
+
+<script>
+(() => {
+  const W = 1280, H = 720, DURATION = 8.0;
+  window.DURATION = DURATION;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReplay = document.getElementById('btnReplay');
+  const btnMute = document.getElementById('btnMute');
+  const btnExport = document.getElementById('btnExport');
+  const scrub = document.getElementById('scrub');
+  const timeLabel = document.getElementById('timeLabel');
+
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const inv = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeInOutExpo = t => t <= 0 ? 0 : t >= 1 ? 1 : (t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2);
+  const easeOutBack = (t, s = 1.85) => { const u = t - 1; return 1 + (s + 1) * u * u * u + s * u * u; };
+
+  function lerpColor(c1, c2, t) {
+    const r = Math.round(lerp(c1[0], c2[0], t));
+    const g = Math.round(lerp(c1[1], c2[1], t));
+    const b = Math.round(lerp(c1[2], c2[2], t));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  // --- Crisp Tactile Agency Web Audio (Marimba + Magnetic Snap + Studio Chord) ---
+  let audioCtx = null, masterGain = null, recordDest = null, muted = false;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = muted ? 0 : 0.85;
+      recordDest = audioCtx.createMediaStreamDestination();
+      masterGain.connect(audioCtx.destination);
+      masterGain.connect(recordDest);
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playMarimba(freq = 392, vol = 0.28) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    // Fundamental + woody 4th harmonic transient
+    [1, 3.98].forEach((m, idx) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * m, now);
+      const dur = idx === 0 ? 0.32 : 0.055;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(idx === 0 ? vol : vol * 0.35, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g); g.connect(masterGain);
+      osc.start(now); osc.stop(now + dur + 0.02);
+    });
+  }
+
+  function playMorphWhoosh(dur = 0.34, f1 = 220, f2 = 1600) {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    const buf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * dur), audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      const env = Math.sin((i / d.length) * Math.PI);
+      d[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = audioCtx.createBufferSource(); src.buffer = buf;
+    const bp = audioCtx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.9;
+    bp.frequency.setValueAtTime(f1, now);
+    bp.frequency.exponentialRampToValueAtTime(f2, now + dur);
+    const g = audioCtx.createGain(); g.gain.value = 0.22;
+    src.connect(bp); bp.connect(g); g.connect(masterGain);
+    src.start(now);
+  }
+
+  function playWarmChord() {
+    if (!audioCtx || muted) return;
+    const now = audioCtx.currentTime;
+    [261.63, 329.63, 392.00, 493.88, 587.33].forEach((f, i) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'triangle';
+      const lp = audioCtx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400;
+      osc.frequency.setValueAtTime(f, now + i * 0.045);
+      g.gain.setValueAtTime(0.001, now + i * 0.045);
+      g.gain.linearRampToValueAtTime(0.14, now + i * 0.045 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 1.35);
+      osc.connect(lp); lp.connect(g); g.connect(masterGain);
+      osc.start(now + i * 0.045); osc.stop(now + i * 0.045 + 1.45);
+    });
+  }
+
+  const audioCues = [
+    { t: 0.12, fn: () => playMarimba(329.63, 0.26) },
+    { t: 1.55, fn: () => { playMorphWhoosh(0.26, 260, 1200); playMarimba(440.00, 0.28); } },
+    { t: 2.05, fn: () => playMarimba(587.33, 0.14) },
+    { t: 2.22, fn: () => playMarimba(659.25, 0.14) },
+    { t: 3.12, fn: () => { playMorphWhoosh(0.24, 340, 2000); playMarimba(523.25, 0.30); } },
+    { t: 4.55, fn: () => { playMorphWhoosh(0.28, 280, 1800); playMarimba(659.25, 0.30); } },
+    { t: 5.55, fn: () => { playMorphWhoosh(0.42, 180, 2600); playWarmChord(); } },
+    { t: 6.30, fn: () => playMarimba(783.99, 0.22) },
+  ];
+  let fired = new Set();
+
+  // --- Unified 64-Vertex Closed Contour Resampler (True Geometric Morphing!) ---
+  const N = 64;
+  function resamplePoly(poly, count = N) {
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      segs.push({ a, b, len });
+      total += len;
+    }
+    const out = [];
+    for (let k = 0; k < count; k++) {
+      let target = (k / count) * total;
+      let acc = 0;
+      for (const s of segs) {
+        if (acc + s.len >= target || s === segs[segs.length - 1]) {
+          const f = s.len > 1e-6 ? clamp((target - acc) / s.len) : 0;
+          out.push([lerp(s.a[0], s.b[0], f), lerp(s.a[1], s.b[1], f)]);
+          break;
+        }
+        acc += s.len;
+      }
+    }
+    return out;
+  }
+
+  function makeCircle(r) {
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + (i / N) * Math.PI * 2;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    return pts;
+  }
+
+  function makeRoundRect(w, h, rad) {
+    const pts = [];
+    const corners = [
+      [w/2 - rad, -h/2 + rad, -Math.PI/2, 0],
+      [w/2 - rad,  h/2 - rad, 0, Math.PI/2],
+      [-w/2 + rad, h/2 - rad, Math.PI/2, Math.PI],
+      [-w/2 + rad,-h/2 + rad, Math.PI, Math.PI * 1.5],
+    ];
+    for (const [cx, cy, a0, a1] of corners) {
+      for (let i = 0; i <= 6; i++) {
+        const a = lerp(a0, a1, i / 6);
+        pts.push([cx + Math.cos(a) * rad, cy + Math.sin(a) * rad]);
+      }
+    }
+    return resamplePoly(pts, N);
+  }
+
+  function makeChatBubble() {
+    const pts = [
+      [0, -96], [96, -96], [134, -74], [142, -10], [134, 54],
+      [96, 78], [-22, 78], [-82, 114], [-68, 74], [-118, 66],
+      [-142, 12], [-134, -68], [-88, -96]
+    ];
+    return resamplePoly(pts, N);
+  }
+
+  function makeLightning() {
+    const pts = [
+      [26, -138], [88, -138], [32, -16], [98, -16],
+      [-36, 142], [-64, 142], [-18, 18], [-88, 18]
+    ];
+    return resamplePoly(pts, N);
+  }
+
+  function makePlayTriangle() {
+    // Rounded studio play triangle
+    const pts = [
+      [-82, -112], [-66, -118], [122, -10], [122, 10],
+      [-66, 118], [-82, 112], [-90, 96], [-90, -96]
+    ];
+    return resamplePoly(pts, N);
+  }
+
+  const SHAPE_CIRCLE = makeCircle(82);
+  const SHAPE_CHAT   = makeChatBubble();
+  const SHAPE_BOLT   = makeLightning();
+  const SHAPE_PLAY   = makePlayTriangle();
+  const SHAPE_CARD   = makeRoundRect(336, 206, 26);
+
+  const COL_WHITE  = [248, 250, 252];
+  const COL_ORANGE = [241, 117, 45];
+  const COL_GREEN  = [16, 185, 129];
+  const COL_BLUE   = [37, 99, 235];
+  const COL_DARK   = [14, 17, 23];
+
+  function morphVerts(a, b, f) {
+    const out = new Array(N);
+    for (let i = 0; i < N; i++) {
+      out[i] = [lerp(a[i][0], b[i][0], f), lerp(a[i][1], b[i][1], f)];
+    }
+    return out;
+  }
+
+  function drawShape(verts, cx, cy, scale, rot, fill, shadowAlpha = 0.22) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(scale, scale);
+
+    // Soft elevated shadow
+    if (shadowAlpha > 0.01) {
+      ctx.save();
+      ctx.translate(0, 18);
+      ctx.fillStyle = `rgba(0,0,0,${shadowAlpha})`;
+      ctx.beginPath();
+      verts.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    verts.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function renderAt(t) {
+    t = clamp(t, 0, DURATION);
+
+    // Native Move: Full-Screen Color-Field Wipe at t = 5.50 .. 6.15 flips dark stage -> warm porcelain!
+    const wipeP = easeInOutExpo(inv(t, 5.50, 6.15));
+    const isLight = wipeP > 0.5;
+
+    // Background stage
+    ctx.fillStyle = isLight ? '#F7F6F2' : '#0E1117';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle geometric construction guides (Swiss precision)
+    ctx.save();
+    ctx.strokeStyle = isLight ? 'rgba(14,17,23,0.06)' : 'rgba(248,250,252,0.06)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2 - 22, 215, 0, Math.PI * 2);
+    ctx.arc(W / 2, H / 2 - 22, 315, 0, Math.PI * 2);
+    ctx.moveTo(W / 2 - 380, H / 2 - 22); ctx.lineTo(W / 2 + 380, H / 2 - 22);
+    ctx.moveTo(W / 2, H / 2 - 280); ctx.lineTo(W / 2, H / 2 + 240);
+    ctx.stroke();
+    ctx.restore();
+
+    // Top editorial header
+    ctx.save();
+    ctx.fillStyle = isLight ? 'rgba(14,17,23,0.45)' : 'rgba(248,250,252,0.42)';
+    ctx.font = '700 13px JetBrainsMono, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('STYLE 05 // SEAMLESS GEOMETRIC MORPH', 44, 46);
+    ctx.textAlign = 'right';
+    ctx.fillText('64-VERTEX TOPOLOGY INTERPOLATION', W - 44, 46);
+    ctx.restore();
+
+    const cx = W / 2, cy = H / 2 - 22;
+
+    // --- State Machine for Continuous Single-Object Morphing ---
+    let verts = SHAPE_CIRCLE;
+    let fill = lerpColor(COL_WHITE, COL_WHITE, 0);
+    let scale = 1.0, rot = 0;
+    let label = '', sub = '', labelAlpha = 0, accentHex = '#F1752D';
+
+    if (t < 1.55) {
+      // Phase 1: Pure White Dot pops in with playful squash/stretch anticipation
+      const pIn = easeOutBack(inv(t, 0.08, 0.58), 2.1);
+      const bob = Math.sin(t * 5.2) * 0.035;
+      verts = SHAPE_CIRCLE;
+      scale = clamp(pIn, 0, 1.3) + bob;
+      fill = lerpColor(COL_WHITE, COL_WHITE, 0);
+      label = '1 个灵感';
+      sub = 'SINGLE SEED';
+      labelAlpha = easeOutCubic(inv(t, 0.35, 0.72)) * (1 - inv(t, 1.30, 1.55));
+      accentHex = '#F8FAFC';
+    } else if (t < 3.10) {
+      // Phase 2: Dot -> Cola Orange Chat Bubble
+      const mp = easeOutBack(inv(t, 1.55, 2.08), 1.45);
+      const mClamped = clamp(mp, -0.1, 1.15);
+      verts = morphVerts(SHAPE_CIRCLE, SHAPE_CHAT, mClamped);
+      rot = lerp(-0.35, 0, easeOutCubic(inv(t, 1.55, 2.08)));
+      scale = 1 + Math.sin(inv(t, 1.55, 2.08) * Math.PI) * 0.12;
+      fill = lerpColor(COL_WHITE, COL_ORANGE, clamp(inv(t, 1.55, 1.98)));
+      label = '1 句指令';
+      sub = 'NATURAL PROMPT';
+      labelAlpha = easeOutCubic(inv(t, 1.85, 2.18)) * (1 - inv(t, 2.85, 3.10));
+      accentHex = '#F1752D';
+    } else if (t < 4.55) {
+      // Phase 3: Chat Bubble -> Emerald Lightning Bolt
+      const mp = easeOutBack(inv(t, 3.10, 3.60), 1.55);
+      verts = morphVerts(SHAPE_CHAT, SHAPE_BOLT, clamp(mp, -0.1, 1.15));
+      rot = lerp(0.45, 0, easeOutCubic(inv(t, 3.10, 3.60)));
+      scale = 1 + Math.sin(inv(t, 3.10, 3.55) * Math.PI) * 0.14;
+      fill = lerpColor(COL_ORANGE, COL_GREEN, clamp(inv(t, 3.10, 3.52)));
+      label = '实时编排';
+      sub = 'CODE CHOREOGRAPHY';
+      labelAlpha = easeOutCubic(inv(t, 3.38, 3.70)) * (1 - inv(t, 4.30, 4.55));
+      accentHex = '#10B981';
+    } else if (t < 5.50) {
+      // Phase 4: Lightning -> Cobalt Play Triangle
+      const mp = easeOutBack(inv(t, 4.55, 5.05), 1.6);
+      verts = morphVerts(SHAPE_BOLT, SHAPE_PLAY, clamp(mp, -0.1, 1.15));
+      rot = lerp(-0.5, 0, easeOutCubic(inv(t, 4.55, 5.05)));
+      scale = 1 + Math.sin(inv(t, 4.55, 5.0) * Math.PI) * 0.14;
+      fill = lerpColor(COL_GREEN, COL_BLUE, clamp(inv(t, 4.55, 4.95)));
+      label = '一键出片';
+      sub = 'INSTANT PLAYBACK';
+      labelAlpha = easeOutCubic(inv(t, 4.80, 5.10)) * (1 - inv(t, 5.30, 5.50));
+      accentHex = '#3B82F6';
+    } else if (t < 6.15) {
+      // Phase 5 (NATIVE MOVE): Play Triangle expands to swallow the entire canvas -> flips polarity!
+      if (wipeP <= 0.5) {
+        const up = wipeP * 2;
+        verts = SHAPE_PLAY;
+        scale = lerp(1.0, 12.5, up * up);
+        rot = lerp(0, 0.35, up);
+        fill = lerpColor(COL_BLUE, [247, 246, 242], clamp((up - 0.55) / 0.45));
+      } else {
+        const dn = (wipeP - 0.5) * 2;
+        verts = morphVerts(SHAPE_PLAY, SHAPE_CARD, easeOutCubic(dn));
+        scale = lerp(2.2, 1.0, easeOutCubic(dn));
+        fill = lerpColor(COL_BLUE, COL_DARK, easeOutCubic(dn));
+      }
+    } else {
+      // Phase 6: Clean Light Stage — Crisp Video Card + Editorial Title
+      const lt = t - 6.15;
+      verts = SHAPE_CARD;
+      scale = 1.0 + Math.sin(lt * 2.4) * 0.012;
+      fill = lerpColor(COL_DARK, COL_DARK, 0);
+    }
+
+    // Orbiting accent arc during dark stage transitions
+    if (!isLight && t > 0.25) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * 1.15);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(0, 0, 215, 0, 0.72); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 215, Math.PI, Math.PI + 0.72); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw the continuously morphing hero geometry
+    drawShape(verts, cx, isLight && t >= 6.15 ? cy - 52 : cy, scale, rot, fill, isLight ? 0.16 : 0.35);
+
+    // Extra micro-detail inside Chat Bubble (3 bouncing typing dots)
+    if (t >= 1.90 && t < 3.05) {
+      const da = easeOutCubic(inv(t, 1.90, 2.15)) * (1 - inv(t, 2.85, 3.05));
+      ctx.save();
+      ctx.globalAlpha = da;
+      ctx.fillStyle = '#FFFFFF';
+      for (let i = -1; i <= 1; i++) {
+        const dy = Math.sin(t * 11 - i * 0.9) * 7;
+        ctx.beginPath(); ctx.arc(cx + i * 32, cy - 10 + dy, 10, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Phase subtitle below hero shape during dark beats
+    if (!isLight && labelAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = labelAlpha;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = '900 44px NotoSansSC, sans-serif';
+      ctx.fillText(label, cx, H - 108);
+      ctx.fillStyle = accentHex;
+      ctx.font = '700 14px JetBrainsMono, monospace';
+      ctx.fillText(sub, cx, H - 64);
+      ctx.restore();
+    }
+
+    // Final Light-Stage Video Window Card details & Headline (t >= 6.15)
+    if (t >= 6.15) {
+      const pFin = easeOutCubic(inv(t, 6.15, 6.65));
+      const cardY = cy - 52;
+      ctx.save();
+      ctx.globalAlpha = pFin;
+      // Play triangle inside card
+      ctx.fillStyle = '#F1752D';
+      ctx.beginPath();
+      ctx.moveTo(cx - 22, cardY - 30);
+      ctx.lineTo(cx + 34, cardY);
+      ctx.lineTo(cx - 22, cardY + 30);
+      ctx.closePath(); ctx.fill();
+
+      // Sleek timeline progress bar inside card
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath(); ctx.roundRect(cx - 126, cardY + 62, 252, 8, 4); ctx.fill();
+      ctx.fillStyle = '#10B981';
+      ctx.beginPath(); ctx.roundRect(cx - 126, cardY + 62, 252 * inv(t, 6.15, 7.8), 8, 4); ctx.fill();
+
+      // Editorial Closing Typography
+      const ySlide = lerp(18, 0, pFin);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#0E1117';
+      ctx.font = '900 56px NotoSansSC, sans-serif';
+      ctx.fillText('一形万象', cx, cy + 136 + ySlide);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '700 20px NotoSansSC, sans-serif';
+      ctx.fillText('05 · 几何形变风格  |  色块满屏清屏转场', cx, cy + 188 + ySlide);
+      ctx.restore();
+    }
+  }
+  window.renderAt = renderAt;
+
+  let playing = false, curT = 0, lastNow = 0;
+  function stepAudio(prevT, nextT) {
+    if (nextT < prevT) fired.clear();
+    for (let i = 0; i < audioCues.length; i++) {
+      if (!fired.has(i) && nextT >= audioCues[i].t && prevT <= audioCues[i].t + 0.14) {
+        fired.add(i); audioCues[i].fn();
+      }
+    }
+  }
+  function loop(now) {
+    if (playing) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      const prev = curT; curT += dt;
+      if (curT >= DURATION) { curT = 0; fired.clear(); }
+      stepAudio(prev, curT);
+      renderAt(curT);
+      scrub.value = curT.toFixed(2);
+      timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+    }
+    requestAnimationFrame(loop);
+  }
+  function start(fromZero = false) {
+    ensureAudio(); overlay.classList.add('hidden');
+    if (fromZero) { curT = 0; fired.clear(); }
+    playing = true; lastNow = performance.now(); btnPlay.textContent = '⏸ 暂停';
+  }
+  function pause() { playing = false; btnPlay.textContent = '▶ 播放'; }
+
+  overlay.addEventListener('click', () => start(true));
+  canvas.addEventListener('click', () => playing ? pause() : start(false));
+  btnPlay.addEventListener('click', () => playing ? pause() : start(false));
+  btnReplay.addEventListener('click', () => start(true));
+  btnMute.addEventListener('click', () => {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 0.85;
+    btnMute.textContent = muted ? '🔇 静音' : '🔊 有声';
+  });
+  scrub.addEventListener('input', () => {
+    pause(); curT = parseFloat(scrub.value); fired.clear(); renderAt(curT);
+    timeLabel.textContent = `${curT.toFixed(2)} / ${DURATION.toFixed(2)}s`;
+  });
+  btnExport.addEventListener('click', () => {
+    ensureAudio(); overlay.classList.add('hidden');
+    btnExport.disabled = true; btnExport.textContent = '⏺ 录制中(8s)...';
+    const vStream = canvas.captureStream(60);
+    const combined = new MediaStream([...vStream.getVideoTracks(), ...recordDest.stream.getAudioTracks()]);
+    const chunks = [];
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus') ? 'video/webm;codecs=vp9,opus' : 'video/webm';
+    const rec = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6000000 });
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+      a.download = '05-shape-morph.webm'; a.click();
+      btnExport.disabled = false; btnExport.textContent = '🎥 导出 WebM';
+    };
+    curT = 0; fired.clear(); rec.start(); playing = true; lastNow = performance.now();
+    setTimeout(() => { pause(); rec.stop(); }, DURATION * 1000 + 120);
+  });
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'startWithSound') start(true);
+    if (e.data && e.data.type === 'stop') pause();
+  });
+
+  renderAt(2.35);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+{
+  "schema": "cola-motion-styles/v1",
+  "title": "Cola 12 风格代码动效短片库（Browser-First + Web Audio）",
+  "license": "MIT",
+  "delivery_contract": {
+    "default_output": "Single self-contained HTML file (0 external CDN required, opens directly in browser at 60fps)",
+    "required_globals": ["window.DURATION", "window.renderAt(t)"],
+    "built_in_audio": "Web Audio API procedural foley & synth synced to timeline beats (no external MP3 required)",
+    "built_in_export": "Browser MediaRecorder canvas + audio stream one-click WebM export",
+    "forbid": ["emoji-as-icon", "static-ppt-card-fade-only", "external-google-fonts-cdn", "unreadable-chinese-copy"]
+  },
+  "styles": [
+    {
+      "id": "01-paperclip-explainer",
+      "num": "01",
+      "tier": "A · 高频实用",
+      "name": "贴纸人科普 MG（回形针风）",
+      "en_name": "Bold-Outline Sticker Explainer",
+      "demo_file": "demos/01-paperclip-explainer.html",
+      "aspect_default": "16:9",
+      "tech_route": "Canvas2D 超大信息画布 + 虚拟相机平移推拉 + 粗描边贴纸组件",
+      "palette": ["#F5F0E6", "#18181B", "#E63946", "#2563EB", "#F59E0B", "#FFFFFF"],
+      "native_move": "相机在超大暖纸信息板上丝滑横移推镜，粗黑描边白边贴纸伴随弹跳落位并拉出精确数据柱",
+      "sound_design": "脆爽纸片翻页 + 图钉落点低频砰声 + 数据柱上升刻度滴答 + 清亮提示铃（可叠加冷静纪录片旁白）",
+      "signature_features": [
+        "暖米纸底 #F5F0E6 + 细网格点阵背景",
+        "所有主体带 3.5px 粗墨线 + 白色剪纸外框 + 6px 硬偏移投影",
+        "相机长缓动 cubic-bezier(0.22, 1, 0.36, 1) 连贯运镜，零死硬切页"
+      ],
+      "best_for": ["知识科普", "商业拆解", "PPT 汇报开场", "产品原理解说"]
+    },
+    {
+      "id": "02-variety-hanazi",
+      "num": "02",
+      "tier": "A · 高频实用",
+      "name": "9:16 竖屏综艺花字",
+      "en_name": "Variety Kinetic Hanazi",
+      "demo_file": null,
+      "aspect_default": "9:16",
+      "tech_route": "Canvas2D/SVG 多层硬描边立体花字 + 弹簧过冲 + 漫画放射线/装饰贴片",
+      "palette": ["#FFFDF5", "#141414", "#FF3B30", "#FFD60A", "#00C7BE", "#FF6B00"],
+      "native_move": "多层厚描边大字以弹性过冲砸屏 + 背景漫画放射线加速旋转 + 手绘汗滴/闪电/星芒同帧炸出",
+      "sound_design": "综艺经典 Boing/Duang 音高弯音 + 咚锵打击乐 + 闪星叮咚和弦 + 欢呼爆发音",
+      "signature_features": [
+        "3 层叠字结构：实心主色 + 8px 粗黑描边 + 14px 白外框 + 硬投影",
+        "弹性过冲曲线 overshoot >= 1.18，字符错峰 2-3 帧砸入",
+        "手绘矢量爆发贴片（闪电、星芒、汗滴、感叹号），严禁系统 emoji"
+      ],
+      "best_for": ["抖音/小红书前 3 秒钩子", "口播金句强调", "吐槽反转卡"]
+    },
+    {
+      "id": "03-handdrawn-boil",
+      "num": "03",
+      "tier": "A · 高频实用",
+      "name": "逐帧手绘 / 线条沸腾",
+      "en_name": "Hand-Drawn Boiling Line",
+      "demo_file": "demos/03-handdrawn-boil.html",
+      "aspect_default": "16:9",
+      "tech_route": "Canvas2D 12fps 确定性沸腾墨线 + 水彩叠涂 + 挤压拉伸角色表演",
+      "palette": ["#FAF5EA", "#231F20", "#F1752D", "#4A90A4", "#E9C46A", "#E76F51"],
+      "native_move": "全画面保持 12Hz 手绘沸腾抖动线，角色经预备下蹲→高跳→惊讶→灯泡点亮情绪表演，水彩笔刷横扫转场",
+      "sound_design": "铅笔沙沙画纸噪声 + 气泡噗噗弹跳 + 惊讶短笛滑音 + 灵感叮铃和弦",
+      "signature_features": [
+        "每 1/12 秒切换确定性手绘种子（boilSeed 按对象隔离，背景不乱跳）",
+        "严禁纯黑纯白，统一暖纸底 #FAF5EA 与墨炭 #231F20",
+        "角色动作具备预备、挤压拉伸与滞后跟随，表情平滑过渡不硬切"
+      ],
+      "best_for": ["零 AI 味故事短片", "品牌 IP 小人 Hook", "治愈/反差小剧场"]
+    },
+    {
+      "id": "04-line-art",
+      "num": "04",
+      "tier": "A · 高频实用",
+      "name": "一笔画线条动画",
+      "en_name": "Continuous One-Line Art",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "SVG 连续路径 stroke-dashoffset + 虚拟相机跟随笔尖移动",
+      "palette": ["#F8F7F3", "#111111", "#D93829", "#A8A29E"],
+      "native_move": "一根永不断开的墨线随笔尖游走连续勾勒出 3-4 个意象，镜头紧贴笔尖丝滑推拉",
+      "sound_design": "钢笔细划纸面声 + 节点落笔轻敲 + 极简拨弦和声",
+      "signature_features": [
+        "单根连续贝塞尔路径，笔尖带轻微墨点光标",
+        "85% 以上大留白纸面，全片仅 1 个点睛重音色",
+        "曲线速率随曲率自然加减速（拐弯慢、直线快）"
+      ],
+      "best_for": ["极简品牌片头", "逻辑演进串联", "高端出版风过场"]
+    },
+    {
+      "id": "05-shape-morph",
+      "num": "05",
+      "tier": "B · 商务高级",
+      "name": "一形万象 · 几何形变",
+      "en_name": "Seamless Shape Morph",
+      "demo_file": "demos/05-shape-morph.html",
+      "aspect_default": "16:9",
+      "tech_route": "SVG 路径插值形变 + 色块满屏清屏转场",
+      "palette": ["#0F172A", "#F8FAFC", "#F1752D", "#10B981", "#3B82F6"],
+      "native_move": "圆点→对话框→闪电→产品窗口在同心位置丝滑拓扑形变，高潮瞬间色块膨胀吞没全屏切场",
+      "sound_design": "丝滑低频磁吸过渡 + 清脆木鱼/卡扣声 + 柔和和弦展开",
+      "signature_features": [
+        "相邻图形共享控制点平滑变形，视觉焦点始终锁死黄金中心",
+        "每次形变伴随 8°-15° 惯性旋转与色块对撞清屏",
+        "文字极简短促，只在形态定格瞬间弹出"
+      ],
+      "best_for": ["产品多能力介绍", "Logo 演绎", "丝滑章节点睛转场"]
+    },
+    {
+      "id": "06-flat-vector",
+      "num": "06",
+      "tier": "B · 商务高级",
+      "name": "现代扁平矢量 MG",
+      "en_name": "Agency Flat Vector 2D",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "SVG + 物理阻尼曲线 + 错峰入场与微运动模糊",
+      "palette": ["#FFFFFF", "#111827", "#2563EB", "#F97316", "#F3F4F6"],
+      "native_move": "UI 模块与几何零件按 20:50:30 节拍精准咬合拼装，高速位移带残影收尾",
+      "sound_design": "清脆机械卡扣 + 柔和风声扫过 + 轻快现代电子节拍",
+      "signature_features": [
+        "严格 8px 网格对齐，零件错峰 2-4 帧依次落位",
+        "非对称缓动：快出慢停 + 轻回弹，绝不匀速平移",
+        "强主副层级，单屏信息点不超过 2 个"
+      ],
+      "best_for": ["SaaS / App 宣传片", "功能更新速报", "创业路演开场"]
+    },
+    {
+      "id": "07-bauhaus-grid",
+      "num": "07",
+      "tier": "B · 商务高级",
+      "name": "包豪斯几何网格",
+      "en_name": "Bauhaus Swiss Grid",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "Canvas2D/SVG 严格模块化网格 + 120 BPM 强节拍卡点",
+      "palette": ["#F2EFE9", "#121212", "#D62828", "#1D4ED8", "#F4B400"],
+      "native_move": "红黄蓝三原色几何块在可见参考网格中按节拍精准滑入、翻转、分屏重组，字格严丝合缝咬合",
+      "sound_design": "干脆节拍器木鱼 + 低音鼓卡点 + 打字机机械撞击声",
+      "signature_features": [
+        "120 BPM 强节拍切分，所有几何体严格贴合黄金网格线",
+        "经典红/蓝/黄高纯度三原色配暖纸白与深黑",
+        "超大粗体无衬线标题作为结构本身参与排版"
+      ],
+      "best_for": ["设计感片头", "发布会倒计时", "年度榜单/数据卡片"]
+    },
+    {
+      "id": "08-aurora-glass",
+      "num": "08",
+      "tier": "B · 商务高级",
+      "name": "弥散极光 / 玻璃折射",
+      "en_name": "Aurora Mesh & Glass Lens",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "Canvas/WebGL 柔和流体极光网格 + 磨砂玻璃高光折射卡",
+      "palette": ["#0B1020", "#F8FAFC", "#38BDF8", "#FB923C", "#34D399"],
+      "native_move": "柔和暖光与天青弥散云团在暗场深处缓缓呼吸，半透明玻璃透镜滑过文字产生清晰色散与高光扫边",
+      "sound_design": "空灵宽频合成器铺底 + 晶莹玻璃轻敲声 + 柔和低频呼吸脉冲",
+      "signature_features": [
+        "严禁土味高饱和紫粉霓虹，使用低饱和天青/暖琥珀/翡翠自然过渡",
+        "玻璃卡带 1px 顶部高光描边与细微颗粒噪点防色带（banding）",
+        "极简居中大字 + 极慢景深漂移"
+      ],
+      "best_for": ["AI 产品发布会", "苹果风高端片头", "品牌理念金句"]
+    },
+    {
+      "id": "09-isometric-25d",
+      "num": "09",
+      "tier": "C · 视觉王炸",
+      "name": "等轴 2.5D 生长世界",
+      "en_name": "Isometric 2.5D Growth",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "Canvas2D/Three.js 正交 30° 等轴投影 + 层级建筑弹性生长",
+      "palette": ["#EEF2F6", "#1E293B", "#F97316", "#0EA5E9", "#10B981", "#FFFFFF"],
+      "native_move": "空网格底座上，模块化微缩建筑、数据管道与光点车流从地底逐层弹起生长，构成立体生态",
+      "sound_design": "积木清脆搭扣声 + 上升音阶和弦 + 柔和环境气流",
+      "signature_features": [
+        "严格 30° 等轴三面受光（顶面最亮、左面中灰、右面深灰）",
+        "建筑与节点按由近及远波浪错峰拔地而起",
+        "动态流光脉冲沿管道在节点间穿梭"
+      ],
+      "best_for": ["系统架构演示", "商业生态全景", "工作流可视化"]
+    },
+    {
+      "id": "10-liquid-metaball",
+      "num": "10",
+      "tier": "C · 视觉王炸",
+      "name": "液态融合球（Metaball）",
+      "en_name": "Liquid SDF Metaball",
+      "demo_file": "demos/10-liquid-metaball.html",
+      "aspect_default": "16:9",
+      "tech_route": "Canvas/WebGL2 2D SDF 平滑并集流体 + 高光边缘折射",
+      "palette": ["#F7F8FA", "#111827", "#F1752D", "#0EA5E9", "#FFFFFF"],
+      "native_move": "多颗高光液滴相互吸引、拉出粘稠液桥融合成一颗通透核心球，再骤然炸裂展开为最终标题",
+      "sound_design": "清脆水滴入水声 + 低频液态融合嗡鸣 + 晶莹爆破音",
+      "signature_features": [
+        "真实平滑最小（smooth-min）液桥拉丝张力，非普通圆形重叠",
+        "内置镜面高光与边缘轮廓光，呈现液态玻璃质感",
+        "融合瞬间触发物理回弹与微震"
+      ],
+      "best_for": ["多工具融合隐喻", "液态玻璃视觉开场", "品牌合并/升级预告"]
+    },
+    {
+      "id": "11-pixel-quest",
+      "num": "11",
+      "tier": "C · 视觉王炸",
+      "name": "8-bit 复古像素冒险",
+      "en_name": "8-Bit Pixel Quest",
+      "demo_file": "demos/11-pixel-quest.html",
+      "aspect_default": "16:9",
+      "tech_route": "Canvas 320×180 内部像素画布 + 最近邻整数倍清晰放大 + 8-bit 芯片音频",
+      "palette": ["#1B1F3B", "#4A90E2", "#F5B700", "#E63946", "#2EC4B6", "#F8F9FA"],
+      "native_move": "像素主角横版奔跑跳跃顶开问号砖块、金币喷涌、经验条飙满并弹出复古 LEVEL UP 闪烁横幅",
+      "sound_design": "纯正 Web Audio NES 方波/三角波 8-bit 旋律 + 跳跃扫频 + 吃金币 B5→E6 叮咚 + 升级凯旋音阶",
+      "signature_features": [
+        "锁定 320×180 逻辑像素 + image-rendering: pixelated 锐利边缘无发糊",
+        "多层视差滚动画卷（远山/云朵/地面砖块）",
+        "纯手工像素精灵矩阵绘制，零外部图片依赖"
+      ],
+      "best_for": ["打工人升级进度条", "极客/游戏化趣味转场", "高反差开场 Hook"]
+    },
+    {
+      "id": "12-racing-hud",
+      "num": "12",
+      "tier": "C · 视觉王炸",
+      "name": "科幻竞速 HUD / FUI",
+      "en_name": "Telemetry Racing HUD / FUI",
+      "demo_file": null,
+      "aspect_default": "16:9",
+      "tech_route": "Canvas2D 精密战术仪表环 + F1 五灯发车倒数 + 赛道雷达 + 合成引擎音频",
+      "palette": ["#070B11", "#E2E8F0", "#EF4444", "#F59E0B", "#22D3EE", "#10B981"],
+      "native_move": "F1 五盏发车红灯逐盏点亮 → 全灭弹射起步 → 转速表指针飙红连换 4 档、时速狂飙 312 KM/H + 赛道雷达锁定",
+      "sound_design": "F1 发车红灯 嘀-嘀-嘀-嘀-嘀-哔！ + 多振荡器引擎拉高转速与换挡回火砰声 + 驾驶舱雷达提示音",
+      "signature_features": [
+        "冷峻曜石黑底 + 琥珀/警戒红/战术青，严禁紫粉赛博套路",
+        "精密矢量刻度环、实时 G 值球、赛道轨迹点与等宽数字跳动",
+        "全音画毫秒级咬死：每亮一灯响一拍，红灯全灭瞬间引擎轰鸣弹出"
+      ],
+      "best_for": ["性能提速/跑分揭秘", "硬核数据对比", "燃向科技开场"]
+    }
+  ]
+}
